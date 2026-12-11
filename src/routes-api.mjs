@@ -666,6 +666,15 @@ document.getElementById("export-btn").addEventListener("click", () => {
   const localChunks = [];
   const centralChunks = [];
   let offset = 0;
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
 
   for (const f of files) {
     const nameBuf = Buffer.from(f.name, "utf8");
@@ -677,8 +686,8 @@ document.getElementById("export-btn").addEventListener("click", () => {
     localHeader.writeUInt16LE(20, 4);
     localHeader.writeUInt16LE(0, 6);
     localHeader.writeUInt16LE(0, 8);
-    localHeader.writeUInt16LE(0, 10);
-    localHeader.writeUInt16LE(0, 12);
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
     localHeader.writeUInt32LE(crc, 14);
     localHeader.writeUInt32LE(dataBuf.length, 18);
     localHeader.writeUInt32LE(dataBuf.length, 22);
@@ -692,8 +701,8 @@ document.getElementById("export-btn").addEventListener("click", () => {
     centralHeader.writeUInt16LE(20, 6);
     centralHeader.writeUInt16LE(0, 8);
     centralHeader.writeUInt16LE(0, 10);
-    centralHeader.writeUInt16LE(0, 12);
-    centralHeader.writeUInt16LE(0, 14);
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
     centralHeader.writeUInt32LE(crc, 16);
     centralHeader.writeUInt32LE(dataBuf.length, 20);
     centralHeader.writeUInt32LE(dataBuf.length, 24);
@@ -733,7 +742,10 @@ export async function handleApiRequest(req, res, urlObj) {
       return sendJson(res, 200, catalog);
     }
 
-    if (pathname === "/api/extension/download" && method === "GET") {
+    if (
+      (pathname === "/api/extension/download" || pathname.startsWith("/api/extension/download/")) &&
+      (method === "GET" || method === "HEAD")
+    ) {
       const store = readStore();
       const catalog = loadCatalog();
       const ver = store.settings?.extensionVersion || "3.6.0";
@@ -742,8 +754,12 @@ export async function handleApiRequest(req, res, urlObj) {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="maxtool-extension-v${ver}.zip"`,
         "Content-Length": String(zipBuf.length),
+        "Cache-Control": "no-store, no-cache, must-revalidate",
+        Pragma: "no-cache",
+        "X-Content-Type-Options": "nosniff",
       });
-      res.end(zipBuf);
+      if (method === "HEAD") res.end();
+      else res.end(zipBuf);
       return;
     }
 

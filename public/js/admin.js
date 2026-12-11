@@ -1,5 +1,6 @@
 import { state, escapeHtml, formatPrice, showToast, notify } from "./store.js";
 import { ICONS } from "./components.js";
+import { getExtensionDownloadMeta } from "./access.js";
 
 let adminLoading = false;
 
@@ -474,9 +475,14 @@ function renderVaultTab(data) {
         <!-- Slots List -->
         <div class="admin-panel-card">
           <div style="background:#eefaf7;border:1px solid #bce4dc;border-radius:10px;padding:12px 14px;font-size:13px;color:#0f5132;margin-bottom:16px;line-height:1.55;">
-            <strong>How to Deliver Real Pro Accounts (Extension v${escapeHtml(data.settings?.extensionVersion || "3.6.0")}):</strong><br/>
-            <strong>1) 1-Click Pro Push:</strong> Open your paid Pro tool account (e.g. ChatGPT Plus, Semrush) in a tab → click the <strong>MaxTool Extension v${escapeHtml(data.settings?.extensionVersion || "3.6.0")}</strong> icon → click <strong>Push Pro Session to Admin Vault</strong> (captures Cookies + localStorage automatically).<br/>
-            <strong>2) Manual Paste / Credentials:</strong> Click <strong>Edit</strong> on any server below to paste Pro Session JSON or Email &amp; Password.
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
+              <div>
+                <strong>How to Deliver Real Pro Accounts (Extension v${escapeHtml(getExtensionDownloadMeta(data.settings).version)}):</strong><br/>
+                <strong>1) 1-Click Pro Push:</strong> Open your paid Pro tool account (e.g. ChatGPT Plus, Semrush) in a tab → click the <strong>MaxTool Extension v${escapeHtml(getExtensionDownloadMeta(data.settings).version)}</strong> icon → click <strong>Push Pro Session to Admin Vault</strong> (captures Cookies + localStorage automatically).<br/>
+                <strong>2) Manual Paste / Credentials:</strong> Click <strong>Edit</strong> on any server below to paste Pro Session JSON or Email &amp; Password.
+              </div>
+              <a href="${escapeHtml(getExtensionDownloadMeta(data.settings).url)}" class="btn btn-teal" style="padding:7px 13px;font-size:12.5px;white-space:nowrap;" download="${escapeHtml(getExtensionDownloadMeta(data.settings).filename)}" data-action="download-extension" data-filename="${escapeHtml(getExtensionDownloadMeta(data.settings).filename)}">⬇ Download Extension v${escapeHtml(getExtensionDownloadMeta(data.settings).version)}</a>
+            </div>
           </div>
           <h3 style="margin:0 0 14px;color:var(--ink);">Configured Provide Links &amp; Access Servers (${vault.slots.length})</h3>
           <div class="admin-table-wrap">
@@ -791,6 +797,9 @@ function renderSettingsTab(data) {
         <div class="field-group">
           <label class="field-label">Extension Download URL</label>
           <input type="text" name="extensionDownloadUrl" class="field-input" value="${escapeHtml(settings.extensionDownloadUrl)}" />
+          <div style="margin-top:8px;">
+            <a href="${escapeHtml(getExtensionDownloadMeta(settings).url)}" class="btn btn-outline" style="padding:6px 12px;font-size:12.5px;" download="${escapeHtml(getExtensionDownloadMeta(settings).filename)}" data-action="download-extension" data-filename="${escapeHtml(getExtensionDownloadMeta(settings).filename)}">⬇ Test / Download Extension v${escapeHtml(getExtensionDownloadMeta(settings).version)} ZIP</a>
+          </div>
         </div>
         <div class="field-group">
           <label class="field-label">Support WhatsApp Number</label>
@@ -1045,6 +1054,7 @@ export function renderAdminPage(currentPath) {
 
   const data = state.adminData;
   const pendingCount = data.stats.pendingOrdersCount;
+  const dl = getExtensionDownloadMeta(data.settings);
 
   return `
     <div class="admin-shell">
@@ -1077,6 +1087,7 @@ export function renderAdminPage(currentPath) {
         </nav>
 
         <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:14px;display:flex;flex-direction:column;gap:8px;">
+          <a href="${escapeHtml(dl.url)}" class="admin-nav-item" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>
           <a href="/" class="admin-nav-item" data-link>🏪 View Storefront</a>
           <button type="button" class="admin-nav-item" data-action="logout" style="color:#fca5a5;">🚪 Sign Out</button>
         </div>
@@ -1099,7 +1110,8 @@ export function renderAdminPage(currentPath) {
                 : "Admin Dashboard Overview"
             }
           </h1>
-          <div style="display:flex;align-items:center;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <a href="${escapeHtml(dl.url)}" class="btn btn-outline" style="padding:8px 14px;font-size:13px;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>
             <button type="button" class="btn btn-outline" style="padding:8px 14px;font-size:13px;" data-action="admin-refresh">↻ Refresh</button>
             <button type="button" class="btn btn-teal" style="padding:8px 16px;font-size:13px;" data-action="admin-open-grant-modal">+ Grant Tool Access</button>
           </div>

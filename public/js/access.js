@@ -29,6 +29,28 @@ export function isExtensionInstalled() {
   return extVersionDetected;
 }
 
+export function isVersionOutdated(installed, latest) {
+  if (!installed || !latest) return false;
+  const a = String(installed).split(".").map((n) => parseInt(n, 10) || 0);
+  const b = String(latest).split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x < y) return true;
+    if (x > y) return false;
+  }
+  return false;
+}
+
+export function getExtensionDownloadMeta(settings) {
+  const version = String(settings?.extensionVersion || "3.6.0").trim() || "3.6.0";
+  const filename = `maxtool-extension-v${version}.zip`;
+  const rawUrl = String(settings?.extensionDownloadUrl || "").trim();
+  const url = !rawUrl || rawUrl === "/api/extension/download" ? `/api/extension/download/${filename}` : rawUrl;
+  return { version, filename, url };
+}
+
 export function pingExtension() {
   if (typeof window !== "undefined") {
     window.postMessage({ type: "MAXTOOL_EXT_PING" }, "*");
@@ -249,6 +271,8 @@ export function renderAccessPortalPage(slug) {
   const custom = subscription?.customAccess?.enabled ? subscription.customAccess : null;
   const slots = vault?.slots || [];
   const extVer = isExtensionInstalled();
+  const dl = getExtensionDownloadMeta(settings);
+  const outdated = extVer ? isVersionOutdated(extVer, dl.version) : false;
 
   return `
     <div class="access-portal-page">
@@ -257,9 +281,13 @@ export function renderAccessPortalPage(slug) {
           <a href="${adminPreview ? "/admin" : "/my-subscriptions"}" class="access-close-btn" data-link title="Close Portal">✕</a>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             ${
-              extVer
-                ? `<span class="status-pill">✅ MaxTool Extension v${escapeHtml(extVer)} Connected</span>`
-                : `<a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" class="status-pill pending" download>⬇ Download Extension v${escapeHtml(settings.extensionVersion || "3.5.0")}</a>`
+              !extVer
+                ? `<a href="${escapeHtml(dl.url)}" class="status-pill pending" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>`
+                : outdated
+                ? `<span class="status-pill pending">⚠️ Old Extension v${escapeHtml(extVer)}</span>
+                   <a href="${escapeHtml(dl.url)}" class="status-pill" style="background:#0b1c6d;color:#fff;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Update to v${escapeHtml(dl.version)}</a>`
+                : `<span class="status-pill">✅ MaxTool Extension v${escapeHtml(extVer)} Connected</span>
+                   <a href="${escapeHtml(dl.url)}" class="status-pill" style="background:#eefaf7;color:#0f5132;border:1px solid #bce4dc;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download ZIP</a>`
             }
             ${adminPreview ? `<span class="status-pill pending">Admin Preview Mode</span>` : `<span class="status-pill">Active Access</span>`}
             ${grantedViaBundle ? `<span class="status-pill">Included in ${escapeHtml(grantedViaBundle)}</span>` : ""}
@@ -285,19 +313,19 @@ export function renderAccessPortalPage(slug) {
         </div>
 
         ${
-          vault.requireExtension && !extVer && !state.ui.accessBypassExtension
+          vault.requireExtension && (!extVer || outdated) && !state.ui.accessBypassExtension
             ? `
               <!-- Extension Gate Card -->
               <div class="access-extension-card">
-                <h2>Download the extension below to access</h2>
+                <h2>${outdated ? `Update to MaxTool Extension v${escapeHtml(dl.version)} (v${escapeHtml(extVer)} detected)` : "Download the extension below to access"}</h2>
                 <div class="access-extension-guide">
                   <strong>Quick Setup Guide:</strong><br/>
                   1. Download the extension file below. 2. Extract (unzip) the downloaded ZIP file. 3. Open your browser and go to <code>chrome://extensions</code> (or <code>brave://extensions</code>).<br/>
                   4. Enable Developer mode. 5. Click "Load unpacked" and select the extracted <code>maxtool-extension</code> folder. 6. Refresh this page.
                 </div>
                 <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
-                  <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" class="access-ext-btn" download>
-                    Download Extension (v${escapeHtml(settings.extensionVersion || "3.5.0")})
+                  <a href="${escapeHtml(dl.url)}" class="access-ext-btn" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">
+                    Download Extension (v${escapeHtml(dl.version)})
                   </a>
                   <button type="button" class="btn btn-outline" data-action="bypass-ext-gate" style="border-radius:12px;padding:12px 22px;">
                     Continue Without Extension &rarr;
@@ -419,7 +447,7 @@ export function renderAccessPortalPage(slug) {
                             </div>`
                           : rev.cookieCount > 0 || rev.lsCount > 0
                           ? `<div style="padding:10px 12px;background:#fff8e1;color:#7c4d00;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
-                              🍪 This slot has <strong>${rev.cookieCount} Pro session cookies</strong> ready for 1-click login. Load <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" style="text-decoration:underline;font-weight:700;" download>MaxTool Extension (v${escapeHtml(settings.extensionVersion || "3.6.0")})</a> and refresh to auto-login!
+                              🍪 This slot has <strong>${rev.cookieCount} Pro session cookies</strong> ready for 1-click login. Load <a href="${escapeHtml(dl.url)}" style="text-decoration:underline;font-weight:700;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">MaxTool Extension (v${escapeHtml(dl.version)})</a> and refresh to auto-login!
                             </div>`
                           : !rev.hasProSession
                           ? `<div style="padding:12px 14px;background:#fff8e1;border:1px solid #ffe082;color:#7c4d00;border-radius:8px;font-size:13.5px;margin-bottom:10px;">

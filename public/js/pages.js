@@ -8,6 +8,7 @@ import {
   getCartTotal,
 } from "./store.js";
 import { ICONS, renderProductCard, renderCheckoutSteps } from "./components.js";
+import { getExtensionDownloadMeta } from "./access.js";
 
 const COUNTRIES = [
   "Bangladesh",
@@ -1091,12 +1092,16 @@ export function renderDashboardPage(subRoute = "subscriptions") {
   if (!state.user) {
     return renderLoginPage();
   }
+  const dl = getExtensionDownloadMeta();
 
   return `
     <div class="container">
-      <div class="page-teal-hero" style="padding:28px 32px;margin-bottom:28px;text-align:left;">
-        <h1 style="font-size:28px;margin-bottom:4px;">Welcome, ${escapeHtml(state.user.firstName)}!</h1>
-        <p style="margin:0;">Manage your active subscriptions, orders, and account details from one place.</p>
+      <div class="page-teal-hero" style="padding:28px 32px;margin-bottom:28px;text-align:left;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+        <div>
+          <h1 style="font-size:28px;margin-bottom:4px;">Welcome, ${escapeHtml(state.user.firstName)}!</h1>
+          <p style="margin:0;">Manage your active subscriptions, orders, and account details from one place.</p>
+        </div>
+        <a href="${escapeHtml(dl.url)}" class="btn btn-light" style="background:#fff;color:#0b1c6d;font-weight:700;border-radius:10px;padding:10px 16px;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>
       </div>
 
       <div class="dashboard-layout" style="padding-top:0;">
@@ -1105,6 +1110,7 @@ export function renderDashboardPage(subRoute = "subscriptions") {
           <a href="/my-subscriptions/orders" class="dashboard-nav-link ${subRoute === "orders" ? "active" : ""}" data-link>📦 Orders (${state.orders.length})</a>
           <a href="/my-subscriptions/edit-account" class="dashboard-nav-link ${subRoute === "edit-account" ? "active" : ""}" data-link>👤 Account Details</a>
           <a href="/wishlist" class="dashboard-nav-link" data-link>❤️ Favorites (${state.wishlist.length})</a>
+          <a href="${escapeHtml(dl.url)}" class="dashboard-nav-link" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>
           ${state.user.role === "admin" ? `<a href="/admin" class="dashboard-nav-link" data-link>🛡️ Admin Panel</a>` : ""}
           <button type="button" class="dashboard-nav-link" data-action="logout" style="color:#c62828;">🚪 Sign Out</button>
         </nav>

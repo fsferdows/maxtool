@@ -317,6 +317,31 @@ document.addEventListener("click", async (e) => {
   } else if (action === "bypass-ext-gate") {
     state.ui.accessBypassExtension = true;
     notify();
+  } else if (action === "download-extension") {
+    const href = actionEl.getAttribute("href") || "/api/extension/download/maxtool-extension-v3.6.0.zip";
+    const filename = actionEl.dataset.filename || actionEl.getAttribute("download") || "maxtool-extension-v3.6.0.zip";
+    if (href.startsWith("/")) {
+      e.preventDefault();
+      try {
+        const res = await fetch(href, { cache: "no-store", credentials: "same-origin" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (!blob || blob.size === 0) throw new Error("Empty ZIP payload");
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        showToast(`Downloading ${filename}...`, "teal");
+      } catch (err) {
+        showToast("Download failed — opening direct link...", "error");
+        window.location.assign(href);
+      }
+    }
   } else if (action === "launch-slot") {
     await launchAccessSlot(slug, actionEl.dataset.slotId);
   } else if (action === "refresh-access") {
