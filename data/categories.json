@@ -1,0 +1,74 @@
+[
+  {
+    "id": 366,
+    "slug": "ai-tools",
+    "name": "AI Tools",
+    "count": 13,
+    "description": "",
+    "image": "/images/categories/ai-tools.avif"
+  },
+  {
+    "id": 306,
+    "slug": "coding-tools",
+    "name": "Coding Tools",
+    "count": 1,
+    "description": "",
+    "image": "/images/categories/coding-tools.avif"
+  },
+  {
+    "id": 496,
+    "slug": "design-tools",
+    "name": "Design Tools",
+    "count": 4,
+    "description": "",
+    "image": "/images/categories/design-tools.avif"
+  },
+  {
+    "id": 307,
+    "slug": "education-tools",
+    "name": "Education Tools",
+    "count": 16,
+    "description": "",
+    "image": "/images/categories/education-tools.avif"
+  },
+  {
+    "id": 308,
+    "slug": "learning-platforms",
+    "name": "Learning Platforms",
+    "count": 5,
+    "description": "",
+    "image": "/images/categories/learning-platforms.avif"
+  },
+  {
+    "id": 462,
+    "slug": "marketing-tools",
+    "name": "Marketing Tools",
+    "count": 4,
+    "description": "",
+    "image": "/images/categories/marketing-tools.avif"
+  },
+  {
+    "id": 463,
+    "slug": "seo-tools",
+    "name": "SEO Tools",
+    "count": 3,
+    "description": "",
+    "image": null
+  },
+  {
+    "id": 15,
+    "slug": "uncategorized",
+    "name": "Uncategorized",
+    "count": 1,
+    "description": "",
+    "image": null
+  },
+  {
+    "id": 367,
+    "slug": "writing-tools",
+    "name": "Writing Tools",
+    "count": 11,
+    "description": "",
+    "image": null
+  }
+]

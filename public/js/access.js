@@ -1,0 +1,468 @@
+import { state, escapeHtml, showToast, notify } from "./store.js";
+
+let extVersionDetected =
+  typeof document !== "undefined" ? document.documentElement.dataset.maxtoolExtVersion || null : null;
+const pendingLaunchCallbacks = new Map();
+
+if (typeof window !== "undefined") {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window || !event.data || typeof event.data !== "object") return;
+    if (event.data.type === "MAXTOOL_EXT_READY") {
+      extVersionDetected = event.data.version || "3.5.0";
+      notify();
+      return;
+    }
+    if (event.data.type === "MAXTOOL_LAUNCH_RESULT") {
+      const cb = pendingLaunchCallbacks.get(event.data.requestId);
+      if (cb) {
+        pendingLaunchCallbacks.delete(event.data.requestId);
+        cb(event.data);
+      }
+    }
+  });
+}
+
+export function isExtensionInstalled() {
+  if (typeof document !== "undefined" && document.documentElement.dataset.maxtoolExtVersion) {
+    extVersionDetected = document.documentElement.dataset.maxtoolExtVersion;
+  }
+  return extVersionDetected;
+}
+
+export function pingExtension() {
+  if (typeof window !== "undefined") {
+    window.postMessage({ type: "MAXTOOL_EXT_PING" }, "*");
+  }
+}
+
+function sendToExtensionLaunch({ targetUrl, cookies, toolName }) {
+  return new Promise((resolve) => {
+    const requestId = `req_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+    const timer = setTimeout(() => {
+      pendingLaunchCallbacks.delete(requestId);
+      resolve({ ok: false, timeout: true });
+    }, 3500);
+
+    pendingLaunchCallbacks.set(requestId, (res) => {
+      clearTimeout(timer);
+      resolve(res);
+    });
+
+    window.postMessage(
+      {
+        type: "MAXTOOL_LAUNCH_SESSION",
+        requestId,
+        targetUrl,
+        cookies,
+        toolName,
+      },
+      "*"
+    );
+  });
+}
+
+export function renderSessionExpiredPage() {
+  return `
+    <div class="session-expired-page">
+      <h1>You are currently logged out.</h1>
+      <h1>Please access your dashboard and login again.</h1>
+      <div style="display:flex;gap:12px;margin-top:26px;">
+        <a href="/login" class="btn btn-teal" data-link>Sign In to Dashboard</a>
+        <a href="/" class="btn btn-outline" data-link>Return Home</a>
+      </div>
+    </div>
+  `;
+}
+
+export async function fetchAccessPortal(slug, force = false) {
+  if (!force && state.accessCache[slug]?.loading) return;
+  state.accessCache[slug] = { loading: true };
+  pingExtension();
+  try {
+    const res = await fetch(`/api/access/${encodeURIComponent(slug)}`);
+    const data = await res.json();
+    state.accessCache[slug] = { loading: false, status: res.status, data };
+  } catch {
+    state.accessCache[slug] = {
+      loading: false,
+      status: 500,
+      data: { error: "Could not load access portal." },
+    };
+  }
+  notify();
+}
+
+export async function launchAccessSlot(slug, slotId) {
+  try {
+    const res = await fetch(`/api/access/${encodeURIComponent(slug)}/launch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ slotId }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Cannot launch this slot");
+      return;
+    }
+
+    const slot = data.slot;
+    const targetUrl = data.targetUrl || slot.provideUrl;
+    const parsedCookies = Array.isArray(data.parsedCookies) ? data.parsedCookies : [];
+    const extVer = isExtensionInstalled();
+
+    state.ui.accessCredentialReveal = {
+      mode: parsedCookies.length ? "cookies" : slot.email || slot.password ? "credentials" : "link",
+      slot: { ...slot, provideUrl: targetUrl },
+      cookieCount: parsedCookies.length,
+      extUsed: false,
+    };
+
+    if (parsedCookies.length > 0 && extVer) {
+      const extRes = await sendToExtensionLaunch({
+        targetUrl,
+        cookies: parsedCookies,
+        toolName: slot.label,
+      });
+      if (extRes?.ok) {
+        state.ui.accessCredentialReveal.extUsed = true;
+        state.ui.accessCredentialReveal.injected = extRes.injected;
+        showToast(`Injected ${extRes.injected} session cookies & opened ${slot.label}!`, "teal");
+        notify();
+        return;
+      }
+    }
+
+    if (parsedCookies.length > 0 && !extVer) {
+      showToast("Install & enable MaxTool Extension to auto-login with cookies, or copy them below.");
+      notify();
+      return;
+    }
+
+    if (targetUrl && (slot.accessType === "provide_link" || slot.accessType === "cookie_session")) {
+      showToast(`Opening ${slot.providerTag || ""} — ${targetUrl}`, "teal");
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+    } else {
+      showToast(`Loaded session details for ${slot.label}`, "teal");
+    }
+    notify();
+  } catch {
+    showToast("Network error launching tool access");
+  }
+}
+
+export function renderAccessPortalPage(slug) {
+  const entry = state.accessCache[slug];
+  if (!entry || entry.loading) {
+    return `
+      <div class="access-portal-page">
+        <div class="access-portal-shell" style="text-align:center;padding-top:90px;">
+          <h2 style="color:var(--ink);">Verifying your MaxTool access...</h2>
+        </div>
+      </div>
+    `;
+  }
+
+  if (entry.status === 401 || entry.data?.code === "SESSION_EXPIRED") {
+    return renderSessionExpiredPage();
+  }
+
+  if (entry.status === 403 && entry.data?.code === "PENDING_APPROVAL") {
+    const prod = entry.data.product || {};
+    const sub = entry.data.subscription || {};
+    return `
+      <div class="access-portal-page">
+        <div class="access-portal-shell">
+          <div class="access-topbar">
+            <a href="/my-subscriptions" class="access-close-btn" data-link title="Back to Dashboard">✕</a>
+            <span class="status-pill pending">Pending Admin Approval</span>
+          </div>
+          <div class="access-option-card" style="text-align:center;padding:46px 28px;">
+            ${prod.image ? `<img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" style="width:84px;height:84px;border-radius:14px;margin:0 auto 18px;object-fit:cover;" />` : ""}
+            <h1 style="margin:0 0 10px;color:var(--ink);font-size:24px;">Access Pending Admin Approval</h1>
+            <p style="max-width:560px;margin:0 auto 22px;color:var(--body);">
+              Your purchase for <strong>${escapeHtml(prod.name || slug)}</strong> (${escapeHtml(sub.duration || "")}) is confirmed! Our team is preparing your access link/credentials from the Admin Panel. Once approved, refresh this page to launch immediately.
+            </p>
+            <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-teal" data-action="refresh-access" data-slug="${escapeHtml(slug)}">Refresh Status</button>
+              <a href="https://wa.me/8801340236113?text=${encodeURIComponent(`Hi MaxTool Admin, please approve my order ${sub.orderId || ""} for ${prod.name || slug}`)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Message Admin on WhatsApp</a>
+              <a href="/my-subscriptions" class="btn btn-light" data-link>Back to My Subscriptions</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (entry.status >= 400 || !entry.data?.authorized) {
+    const prod = entry.data?.product;
+    return `
+      <div class="access-portal-page">
+        <div class="access-portal-shell">
+          <div class="access-topbar">
+            <a href="/my-subscriptions" class="access-close-btn" data-link title="Back">✕</a>
+          </div>
+          <div class="access-option-card" style="text-align:center;padding:46px 28px;">
+            <h1 style="margin:0 0 10px;color:var(--ink);">Active Subscription Required</h1>
+            <p style="margin:0 0 22px;color:var(--body);">${escapeHtml(entry.data?.error || "You do not have active access for this tool.")}</p>
+            <div style="display:flex;justify-content:center;gap:12px;">
+              ${prod ? `<a href="/product/${escapeHtml(prod.slug)}" class="btn btn-teal" data-link>Get ${escapeHtml(prod.name)}</a>` : ""}
+              <a href="/shop" class="btn btn-outline" data-link>Browse Shop</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const { product, subscription, vault, bundleChildren, settings, adminPreview, grantedViaBundle } = entry.data;
+  const custom = subscription?.customAccess?.enabled ? subscription.customAccess : null;
+  const slots = vault?.slots || [];
+  const extVer = isExtensionInstalled();
+
+  return `
+    <div class="access-portal-page">
+      <div class="access-portal-shell">
+        <div class="access-topbar">
+          <a href="${adminPreview ? "/admin" : "/my-subscriptions"}" class="access-close-btn" data-link title="Close Portal">✕</a>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            ${
+              extVer
+                ? `<span class="status-pill">✅ MaxTool Extension v${escapeHtml(extVer)} Connected</span>`
+                : `<a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" class="status-pill pending" download>⬇ Download Extension v${escapeHtml(settings.extensionVersion || "3.5.0")}</a>`
+            }
+            ${adminPreview ? `<span class="status-pill pending">Admin Preview Mode</span>` : `<span class="status-pill">Active Access</span>`}
+            ${grantedViaBundle ? `<span class="status-pill">Included in ${escapeHtml(grantedViaBundle)}</span>` : ""}
+          </div>
+        </div>
+
+        <!-- Logo Card -->
+        <div class="access-logo-card">
+          <div class="access-logo-left">
+            <img src="${escapeHtml(product.image)}" alt="${escapeHtml(product.name)}" />
+            <div>
+              <h2 style="margin:0 0 4px;font-size:20px;color:var(--ink);">${escapeHtml(product.name)}</h2>
+              <div style="font-size:13px;color:var(--muted);">
+                ${(product.categories || []).map((c) => escapeHtml(c.name)).join(" • ")}
+                ${subscription?.duration ? ` &bull; Plan: <strong>${escapeHtml(subscription.duration)}</strong>` : ""}
+              </div>
+            </div>
+          </div>
+          <div style="font-size:13px;color:var(--muted);text-align:right;">
+            <div>Valid Until</div>
+            <strong style="color:var(--ink);">${subscription?.expiresAt ? new Date(subscription.expiresAt).toLocaleDateString() : "Active"}</strong>
+          </div>
+        </div>
+
+        ${
+          vault.requireExtension && !extVer && !state.ui.accessBypassExtension
+            ? `
+              <!-- Extension Gate Card -->
+              <div class="access-extension-card">
+                <h2>Download the extension below to access</h2>
+                <div class="access-extension-guide">
+                  <strong>Quick Setup Guide:</strong><br/>
+                  1. Download the extension file below. 2. Extract (unzip) the downloaded ZIP file. 3. Open your browser and go to <code>chrome://extensions</code> (or <code>brave://extensions</code>).<br/>
+                  4. Enable Developer mode. 5. Click "Load unpacked" and select the extracted <code>maxtool-extension</code> folder. 6. Refresh this page.
+                </div>
+                <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
+                  <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" class="access-ext-btn" download>
+                    Download Extension (v${escapeHtml(settings.extensionVersion || "3.5.0")})
+                  </a>
+                  <button type="button" class="btn btn-outline" data-action="bypass-ext-gate" style="border-radius:12px;padding:12px 22px;">
+                    Continue Without Extension &rarr;
+                  </button>
+                </div>
+                <p class="access-ext-note-bn">
+                  💡 ইতিমধ্যে আমাদের কোন এক্সটেনশন আপনার ব্রাউজারে থেকে থাকলে রিমুভ করে নতুন এক্সটেনশন ইন্সটল করুন।
+                </p>
+              </div>
+            `
+            : ""
+        }
+
+        ${
+          custom
+            ? `
+              <div class="access-option-card" style="border:2px solid var(--teal);background:#f3fbf9;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+                  <div>
+                    <span class="status-pill" style="margin-bottom:6px;">Personal Assigned Access</span>
+                    <h2 style="margin:4px 0 0;font-size:20px;color:var(--ink);">Direct Access Assigned by Admin</h2>
+                  </div>
+                  ${
+                    custom.provideUrl || custom.cookieData
+                      ? `<button type="button" class="btn btn-teal" data-action="launch-slot" data-slug="${escapeHtml(product.slug)}" data-slot-id="custom">Launch Assigned Access &rarr;</button>`
+                      : ""
+                  }
+                </div>
+                ${
+                  custom.email || custom.password
+                    ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;background:#fff;padding:14px;border-radius:10px;border:1px solid #d9ece8;margin-bottom:10px;">
+                        <div>
+                          <div style="font-size:12px;color:var(--muted);">Account Email / Username</div>
+                          <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <span>${escapeHtml(custom.email || "—")}</span>
+                            ${custom.email ? `<button type="button" class="btn btn-light" style="padding:4px 10px;font-size:12px;" data-action="copy-text" data-text="${escapeHtml(custom.email)}">Copy</button>` : ""}
+                          </div>
+                        </div>
+                        <div>
+                          <div style="font-size:12px;color:var(--muted);">Account Password</div>
+                          <div style="font-weight:700;color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                            <span>${escapeHtml(custom.password || "—")}</span>
+                            ${custom.password ? `<button type="button" class="btn btn-light" style="padding:4px 10px;font-size:12px;" data-action="copy-text" data-text="${escapeHtml(custom.password)}">Copy</button>` : ""}
+                          </div>
+                        </div>
+                      </div>`
+                    : ""
+                }
+                ${custom.cookieData ? `<div style="margin-bottom:10px;"><div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Session Cookie / Token Ready</div><pre style="margin:0;background:#fff;border:1px solid #d9ece8;padding:10px;border-radius:8px;font-size:12px;overflow-x:auto;max-height:110px;">${escapeHtml(custom.cookieData)}</pre></div>` : ""}
+                ${custom.note ? `<div style="font-size:13.5px;color:var(--body);"><strong>Admin Note:</strong> ${escapeHtml(custom.note)}</div>` : ""}
+              </div>
+            `
+            : ""
+        }
+
+        <!-- Main Access Buttons Grid -->
+        <div id="maxtoolAccountAccessOption" class="access-option-card">
+          <div class="access-option-header">
+            <h1>Click on the button below to access</h1>
+            <p>${escapeHtml(vault.instructions || "Select any active server below to launch your tool session.")}</p>
+          </div>
+
+          ${
+            slots.length === 0
+              ? `<p style="text-align:center;color:var(--muted);">No server slots configured yet for this tool.</p>`
+              : `<div class="access-button-grid">
+                  ${slots
+                    .map((sl) => {
+                      const isOffline = sl.status === "offline";
+                      const isSnoozed = sl.status === "snoozed";
+                      let hasCookies = false;
+                      try {
+                        hasCookies = Boolean(sl.cookieData && JSON.parse(sl.cookieData).length > 0);
+                      } catch {}
+                      return `
+                        <button
+                          type="button"
+                          class="access-server-btn ${isSnoozed ? "snoozed" : ""} ${isOffline ? "offline" : ""}"
+                          data-action="launch-slot"
+                          data-slug="${escapeHtml(product.slug)}"
+                          data-slot-id="${escapeHtml(sl.id)}"
+                          ${isOffline ? "disabled" : ""}
+                        >
+                          <span class="access-provider-tag">
+                            <span>${escapeHtml(sl.providerTag || "MaxTool")}</span>
+                            <span class="status-pill ${escapeHtml(sl.status)}">${escapeHtml(sl.status)}</span>
+                          </span>
+                          <span class="access-server-title">${escapeHtml(sl.label)}</span>
+                          <span style="font-size:12.5px;color:var(--muted);">
+                            ${
+                              hasCookies
+                                ? "🍪 1-Click Auto-Login Session"
+                                : sl.email
+                                ? "🔑 Account Login Credentials"
+                                : sl.accessType === "provide_link"
+                                ? "🔗 Launch Tool URL"
+                                : "Personal Activation"
+                            }
+                          </span>
+                        </button>
+                      `;
+                    })
+                    .join("")}
+                </div>`
+          }
+
+          ${
+            state.ui.accessCredentialReveal
+              ? (() => {
+                  const rev = state.ui.accessCredentialReveal;
+                  const sl = rev.slot;
+                  return `
+                    <div style="background:#f8fafc;border:1.5px solid var(--teal);border-radius:12px;padding:18px;margin-bottom:18px;">
+                      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                        <strong style="color:var(--ink);">Active Session Details: ${escapeHtml(sl.label)}</strong>
+                        <button type="button" class="btn btn-light" style="padding:4px 10px;font-size:12px;" data-action="close-access-reveal">Hide</button>
+                      </div>
+                      ${
+                        rev.extUsed
+                          ? `<div style="padding:10px 12px;background:#e6f6ee;color:#157347;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
+                              ✅ Injected <strong>${rev.injected}</strong> session cookies via MaxTool Extension and opened <strong>${escapeHtml(sl.provideUrl)}</strong>!
+                            </div>`
+                          : rev.cookieCount > 0
+                          ? `<div style="padding:10px 12px;background:#fff8e1;color:#7c4d00;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
+                              🍪 This slot has <strong>${rev.cookieCount} session cookies</strong> ready for 1-click login. Load the <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" style="text-decoration:underline;font-weight:700;" download>MaxTool Extension (v${escapeHtml(settings.extensionVersion || "3.5.0")})</a> and refresh to auto-login!
+                            </div>`
+                          : ""
+                      }
+                      ${
+                        sl.provideUrl
+                          ? `<div style="margin-bottom:10px;font-size:13.5px;">
+                              <strong>Target URL:</strong>
+                              <a href="${escapeHtml(sl.provideUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--teal);text-decoration:underline;word-break:break-all;">${escapeHtml(sl.provideUrl)}</a>
+                              <button type="button" class="btn btn-light" style="padding:3px 9px;font-size:12px;margin-left:8px;" data-action="copy-text" data-text="${escapeHtml(sl.provideUrl)}">Copy URL</button>
+                            </div>`
+                          : ""
+                      }
+                      ${
+                        sl.email || sl.password
+                          ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:10px;">
+                              <div><strong>Email:</strong> ${escapeHtml(sl.email || "—")} ${sl.email ? `<button type="button" class="btn btn-light" style="padding:2px 8px;font-size:11px;" data-action="copy-text" data-text="${escapeHtml(sl.email)}">Copy</button>` : ""}</div>
+                              <div><strong>Password:</strong> ${escapeHtml(sl.password || "—")} ${sl.password ? `<button type="button" class="btn btn-light" style="padding:2px 8px;font-size:11px;" data-action="copy-text" data-text="${escapeHtml(sl.password)}">Copy</button>` : ""}</div>
+                            </div>`
+                          : ""
+                      }
+                      ${
+                        sl.cookieData
+                          ? `<div style="margin-bottom:8px;">
+                              <div style="display:flex;justify-content:space-between;align-items:center;">
+                                <strong>Cookie Data (JSON):</strong>
+                                <button type="button" class="btn btn-light" style="padding:2px 8px;font-size:11px;" data-action="copy-text" data-text="${escapeHtml(sl.cookieData)}">Copy Cookies</button>
+                              </div>
+                              <pre style="margin:4px 0 0;background:#fff;padding:8px;border-radius:6px;border:1px solid #e2e8f0;font-size:12px;overflow-x:auto;max-height:110px;">${escapeHtml(sl.cookieData)}</pre>
+                            </div>`
+                          : ""
+                      }
+                      ${sl.note ? `<div style="font-size:13px;color:var(--body);">${escapeHtml(sl.note)}</div>` : ""}
+                    </div>
+                  `;
+                })()
+              : ""
+          }
+
+          <div class="access-instruction-bar">
+            ${escapeHtml(settings.accessNoticeBn || "💡 একটি অ্যাকাউন্ট কাজ না করলে, পরবর্তী অ্যাকাউন্টে লগইন করুন।")}
+          </div>
+        </div>
+
+        ${
+          bundleChildren && bundleChildren.length > 0
+            ? `
+              <div class="access-option-card">
+                <div class="access-option-header" style="margin-bottom:18px;">
+                  <h2 style="margin:0 0 6px;font-size:21px;color:var(--ink);">Included Tools in This Package (${bundleChildren.length})</h2>
+                  <p>Click any tool below to open its dedicated access servers immediately.</p>
+                </div>
+                <div class="access-button-grid">
+                  ${bundleChildren
+                    .map(
+                      (ch) => `
+                    <a href="/access/${escapeHtml(ch.slug)}" class="access-server-btn" data-link style="flex-direction:row;align-items:center;gap:12px;">
+                      <img src="${escapeHtml(ch.image)}" alt="${escapeHtml(ch.name)}" style="width:46px;height:46px;border-radius:8px;object-fit:cover;" />
+                      <div>
+                        <div class="access-server-title" style="font-size:14.5px;">${escapeHtml(ch.name)}</div>
+                        <div style="font-size:12.5px;color:var(--teal);font-weight:600;">Open Access &rarr;</div>
+                      </div>
+                    </a>
+                  `
+                    )
+                    .join("")}
+                </div>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    </div>
+  `;
+}
