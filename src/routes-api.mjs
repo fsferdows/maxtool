@@ -104,15 +104,67 @@ function findUserSubscriptionForTool(store, user, slug) {
   return { subscription: null, grantedViaBundle: null };
 }
 
+function parseSessionPayload(rawCookieData) {
+  if (!rawCookieData || !String(rawCookieData).trim()) {
+    return { cookies: [], localStorage: {} };
+  }
+  try {
+    const parsed = JSON.parse(String(rawCookieData).trim());
+    if (Array.isArray(parsed)) {
+      return { cookies: parsed, localStorage: {} };
+    }
+    if (parsed && typeof parsed === "object") {
+      return {
+        cookies: Array.isArray(parsed.cookies) ? parsed.cookies : [],
+        localStorage:
+          parsed.localStorage && typeof parsed.localStorage === "object" && !Array.isArray(parsed.localStorage)
+            ? parsed.localStorage
+            : {},
+      };
+    }
+  } catch {}
+  return { cookies: [], localStorage: {} };
+}
+
+function buildVaultReadiness(toolVault = {}) {
+  const readiness = {};
+  for (const [slug, vault] of Object.entries(toolVault)) {
+    let cookieCount = 0;
+    let localStorageCount = 0;
+    let hasCredentials = false;
+    for (const sl of vault?.slots || []) {
+      if (sl.status === "offline") continue;
+      const { cookies, localStorage } = parseSessionPayload(sl.cookieData);
+      cookieCount += cookies.length;
+      localStorageCount += Object.keys(localStorage).length;
+      if (sl.email && sl.password) hasCredentials = true;
+    }
+    readiness[slug] = {
+      slug,
+      ready: cookieCount > 0 || localStorageCount > 0 || hasCredentials,
+      cookieCount,
+      localStorageCount,
+      hasCredentials,
+    };
+  }
+  return readiness;
+}
+
 // Create a valid ZIP archive containing the full working Manifest V3 MaxTool Browser Extension
-function buildExtensionZipBuffer(version = "3.5.0") {
+function buildExtensionZipBuffer(version = "3.6.0", products = []) {
+  const toolOptions = products.map((p) => ({
+    slug: p.slug,
+    name: p.name,
+    url: TOOL_OFFICIAL_URLS[p.slug] || "https://chatgpt.com/",
+  }));
+
   const manifestJson = JSON.stringify(
     {
       manifest_version: 3,
       name: "MaxTool Access Helper",
       version,
-      description: "Official MaxTool 1-click session cookie injector and tool launcher.",
-      permissions: ["cookies", "tabs", "storage", "activeTab"],
+      description: "Official MaxTool 1-click Pro session cookie + storage injector and Admin uploader.",
+      permissions: ["cookies", "tabs", "storage", "activeTab", "scripting"],
       host_permissions: ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
       background: {
         service_worker: "background.js",
@@ -155,9 +207,9 @@ function buildExtensionZipBuffer(version = "3.5.0") {
       return;
     }
     if (event.data.type === "MAXTOOL_LAUNCH_SESSION") {
-      const { requestId, targetUrl, cookies, toolName } = event.data;
+      const { requestId, targetUrl, cookies, localStorage, toolName } = event.data;
       chrome.runtime.sendMessage(
-        { type: "MAXTOOL_LAUNCH_SESSION", targetUrl, cookies, toolName },
+        { type: "MAXTOOL_LAUNCH_SESSION", targetUrl, cookies, localStorage, toolName },
         (response) => {
           const err = chrome.runtime.lastError;
           window.postMessage(
@@ -166,8 +218,10 @@ function buildExtensionZipBuffer(version = "3.5.0") {
               requestId,
               ok: err ? false : Boolean(response?.ok),
               error: err ? err.message : response?.error || null,
+              cleared: response?.cleared || 0,
               injected: response?.injected || 0,
               failed: response?.failed || 0,
+              localStorageCount: response?.localStorageCount || 0,
               targetUrl,
             },
             "*"
@@ -179,7 +233,49 @@ function buildExtensionZipBuffer(version = "3.5.0") {
 })();
 `;
 
-  const backgroundJs = `function mapSameSite(val) {
+  const backgroundJs = `const RELATED_DOMAINS = {
+  "chatgpt.com": ["chatgpt.com", "openai.com"],
+  "openai.com": ["chatgpt.com", "openai.com"],
+  "udemy.com": ["udemy.com", "udemybusiness.com"],
+  "semrush.com": ["semrush.com"],
+  "coursera.org": ["coursera.org"],
+  "leonardo.ai": ["leonardo.ai"],
+  "perplexity.ai": ["perplexity.ai"],
+  "figma.com": ["figma.com"],
+  "jasper.ai": ["jasper.ai"],
+  "wordtune.com": ["wordtune.com"],
+  "quillbot.com": ["quillbot.com"],
+};
+
+function getRootDomain(hostname) {
+  const parts = String(hostname || "").split(".").filter(Boolean);
+  return parts.length >= 2 ? parts.slice(-2).join(".") : hostname;
+}
+
+function getTargetDomains(targetUrl, cookies = []) {
+  const set = new Set();
+  try {
+    const u = new URL(targetUrl);
+    const root = getRootDomain(u.hostname);
+    set.add(root);
+    set.add(u.hostname);
+    if (RELATED_DOMAINS[root]) {
+      for (const d of RELATED_DOMAINS[root]) set.add(d);
+    }
+  } catch {}
+  for (const c of cookies) {
+    if (c && c.domain) {
+      const clean = String(c.domain).replace(/^\\./, "");
+      if (clean) {
+        set.add(clean);
+        set.add(getRootDomain(clean));
+      }
+    }
+  }
+  return [...set].filter(Boolean);
+}
+
+function mapSameSite(val) {
   const s = String(val || "").toLowerCase();
   if (s === "none" || s === "no_restriction") return "no_restriction";
   if (s === "lax") return "lax";
@@ -225,6 +321,120 @@ function normalizeCookie(raw, fallbackUrl) {
   return details;
 }
 
+async function clearCookiesForDomains(domains) {
+  let cleared = 0;
+  for (const dom of domains) {
+    try {
+      const existing = await chrome.cookies.getAll({ domain: dom });
+      for (const c of existing) {
+        const cleanHost = String(c.domain || dom).replace(/^\\./, "");
+        const scheme = c.secure ? "https" : "http";
+        const removeUrl = scheme + "://" + cleanHost + (c.path || "/");
+        try {
+          await chrome.cookies.remove({ url: removeUrl, name: c.name, storeId: c.storeId });
+          cleared++;
+        } catch {}
+      }
+    } catch {}
+  }
+  return cleared;
+}
+
+async function injectLocalStorageWhenReady(tabId, entries) {
+  if (!entries || Object.keys(entries).length === 0) return 0;
+  await new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      chrome.tabs.onUpdated.removeListener(onUpdate);
+      resolve();
+    };
+    const onUpdate = (id, info) => {
+      if (id === tabId && info.status === "complete") finish();
+    };
+    chrome.tabs.onUpdated.addListener(onUpdate);
+    setTimeout(finish, 9000);
+  });
+
+  const results = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (kv) => {
+      try {
+        window.localStorage.clear();
+        let count = 0;
+        for (const [k, v] of Object.entries(kv)) {
+          window.localStorage.setItem(k, String(v));
+          count++;
+        }
+        return count;
+      } catch {
+        return 0;
+      }
+    },
+    args: [entries],
+  });
+  await chrome.tabs.reload(tabId);
+  return results?.[0]?.result || 0;
+}
+
+async function captureActiveTabSession() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.url || !/^https?:/i.test(tab.url)) {
+    throw new Error("Open a logged-in tool website (https://...) first.");
+  }
+  const u = new URL(tab.url);
+  const domains = getTargetDomains(tab.url, []);
+  const merged = new Map();
+  const byUrl = await chrome.cookies.getAll({ url: tab.url });
+  for (const c of byUrl) {
+    merged.set(c.name + "|" + c.domain + "|" + c.path, c);
+  }
+  for (const dom of domains) {
+    const byDom = await chrome.cookies.getAll({ domain: dom });
+    for (const c of byDom) {
+      merged.set(c.name + "|" + c.domain + "|" + c.path, c);
+    }
+  }
+  const cookies = [...merged.values()].map((c) => ({
+    name: c.name,
+    value: c.value,
+    domain: c.domain,
+    path: c.path,
+    secure: c.secure,
+    httpOnly: c.httpOnly,
+    sameSite: c.sameSite,
+    expirationDate: c.expirationDate,
+  }));
+
+  let localStorageData = {};
+  try {
+    const lsRes = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        const out = {};
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (k) out[k] = window.localStorage.getItem(k);
+        }
+        return out;
+      },
+    });
+    localStorageData = lsRes?.[0]?.result || {};
+  } catch {}
+
+  return {
+    url: tab.url,
+    hostname: u.hostname,
+    session: {
+      cookies,
+      localStorage: localStorageData,
+      capturedFrom: tab.url,
+      capturedAt: new Date().toISOString(),
+    },
+  };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || typeof msg !== "object") return;
 
@@ -232,9 +442,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
       const targetUrl = msg.targetUrl;
       const cookies = Array.isArray(msg.cookies) ? msg.cookies : [];
+      const lsEntries = msg.localStorage && typeof msg.localStorage === "object" ? msg.localStorage : {};
+
+      const domains = getTargetDomains(targetUrl, cookies);
+      const cleared = await clearCookiesForDomains(domains);
+
       let injected = 0;
       let failed = 0;
-
       for (const rawCookie of cookies) {
         const payload = normalizeCookie(rawCookie, targetUrl);
         if (!payload) {
@@ -250,7 +464,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       const tab = await chrome.tabs.create({ url: targetUrl, active: true });
-      sendResponse({ ok: true, injected, failed, tabId: tab.id });
+      const localStorageCount = await injectLocalStorageWhenReady(tab.id, lsEntries);
+      sendResponse({ ok: true, cleared, injected, failed, localStorageCount, tabId: tab.id });
     })().catch((err) => {
       sendResponse({ ok: false, error: err?.message || "Launch failed" });
     });
@@ -258,33 +473,38 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
 
   if (msg.type === "MAXTOOL_EXPORT_COOKIES") {
+    captureActiveTabSession()
+      .then((res) => sendResponse({ ok: true, ...res }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || "Export failed" }));
+    return true;
+  }
+
+  if (msg.type === "MAXTOOL_PUSH_TO_ADMIN") {
     (async () => {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.url || !/^https?:/i.test(tab.url)) {
-        sendResponse({ ok: false, error: "Open a tool website (https://...) first." });
+      const captured = await captureActiveTabSession();
+      const apiBase = msg.apiBase || "http://127.0.0.1:3000";
+      const resp = await fetch(apiBase + "/api/admin/vault/" + encodeURIComponent(msg.slug) + "/capture", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slotIndex: Number(msg.slotIndex || 0),
+          targetUrl: captured.url,
+          cookies: captured.session.cookies,
+          localStorage: captured.session.localStorage,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        sendResponse({
+          ok: false,
+          error: json.error || "Sign into MaxTool Admin (" + apiBase + "/admin) in this browser first.",
+        });
         return;
       }
-      const u = new URL(tab.url);
-      const parts = u.hostname.split(".");
-      const rootDomain = parts.length >= 2 ? parts.slice(-2).join(".") : u.hostname;
-      const byUrl = await chrome.cookies.getAll({ url: tab.url });
-      const byDomain = await chrome.cookies.getAll({ domain: rootDomain });
-      const merged = new Map();
-      for (const c of [...byUrl, ...byDomain]) {
-        merged.set(c.name + "|" + c.domain + "|" + c.path, {
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path,
-          secure: c.secure,
-          httpOnly: c.httpOnly,
-          sameSite: c.sameSite,
-          expirationDate: c.expirationDate,
-        });
-      }
-      sendResponse({ ok: true, url: tab.url, cookies: [...merged.values()] });
+      sendResponse({ ok: true, ...json });
     })().catch((err) => {
-      sendResponse({ ok: false, error: err?.message || "Export failed" });
+      sendResponse({ ok: false, error: err?.message || "Push failed" });
     });
     return true;
   }
@@ -296,47 +516,112 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 <head>
   <meta charset="UTF-8" />
   <style>
-    body { width: 300px; margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #fff; color: #111; }
+    body { width: 330px; margin: 0; padding: 16px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #fff; color: #111; }
     .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
     .brand { font-weight: 800; font-size: 16px; color: #00796b; }
     .ver { background: #e8f8f5; color: #00796b; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
-    .btn { display: block; width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: none; font-weight: 600; font-size: 13px; cursor: pointer; text-align: center; text-decoration: none; margin-bottom: 8px; }
+    .btn { display: block; width: 100%; box-sizing: border-box; padding: 9px 12px; border-radius: 8px; border: none; font-weight: 600; font-size: 13px; cursor: pointer; text-align: center; text-decoration: none; margin-bottom: 8px; }
     .btn-teal { background: #00796b; color: #fff; }
     .btn-dark { background: #111; color: #fff; }
     .btn-outline { background: #f8fafc; color: #111; border: 1px solid #cbd5e1; }
-    .status { font-size: 12px; color: #00796b; margin-top: 6px; min-height: 16px; }
+    .row { display: flex; gap: 8px; margin-bottom: 8px; }
+    select, input { width: 100%; box-sizing: border-box; height: 34px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 0 8px; font-size: 12.5px; }
+    .status { font-size: 12px; color: #00796b; margin-top: 6px; min-height: 18px; line-height: 1.4; }
   </style>
 </head>
 <body>
   <div class="hdr">
     <span class="brand">MAXTOOL</span>
-    <span class="ver">v${version} Connected</span>
+    <span class="ver">v${version} Pro Engine</span>
   </div>
-  <a class="btn btn-teal" href="http://127.0.0.1:3000/my-subscriptions" target="_blank">My Subscriptions</a>
-  <a class="btn btn-dark" href="http://127.0.0.1:3000/admin" target="_blank">Admin Panel</a>
+  <div class="row">
+    <a class="btn btn-teal" style="margin:0;" href="http://127.0.0.1:3000/my-subscriptions" target="_blank">My Subscriptions</a>
+    <a class="btn btn-dark" style="margin:0;" href="http://127.0.0.1:3000/admin" target="_blank">Admin Panel</a>
+  </div>
   <hr style="border:none;border-top:1px solid #eee;margin:12px 0;" />
-  <div style="font-size:12px;color:#555;margin-bottom:8px;"><strong>Admin Cookie Exporter:</strong> Open your logged-in tool tab (e.g. ChatGPT) &amp; click below to copy Session Cookies JSON for Tool Access Vault.</div>
-  <button id="export-btn" class="btn btn-outline">Copy Active Tab Cookies (JSON)</button>
+  <div style="font-size:12px;color:#334155;margin-bottom:8px;">
+    <strong>Admin 1-Click Pro Session Uploader</strong><br/>
+    Open your paid Pro account in the current tab, select the tool, and push its live session straight to Tool Access Vault:
+  </div>
+  <div class="row">
+    <select id="tool-select"></select>
+    <select id="slot-select" style="width:110px;">
+      <option value="0">Server 1</option>
+      <option value="1">Server 2</option>
+    </select>
+  </div>
+  <button id="push-btn" class="btn btn-teal">Push Pro Session to Admin Vault</button>
+  <button id="export-btn" class="btn btn-outline">Copy Pro Session JSON</button>
   <div id="status" class="status"></div>
   <script src="popup.js"></script>
 </body>
 </html>
 `;
 
-  const popupJs = `document.getElementById("export-btn").addEventListener("click", () => {
-  const statusEl = document.getElementById("status");
+  const popupJs = `const TOOLS = ${JSON.stringify(toolOptions)};
+const toolSelect = document.getElementById("tool-select");
+const slotSelect = document.getElementById("slot-select");
+const statusEl = document.getElementById("status");
+
+for (const t of TOOLS) {
+  const opt = document.createElement("option");
+  opt.value = t.slug;
+  opt.textContent = t.name;
+  toolSelect.appendChild(opt);
+}
+
+chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+  const url = tabs?.[0]?.url || "";
+  try {
+    const host = new URL(url).hostname.replace(/^www\\./, "");
+    const match = TOOLS.find((t) => {
+      try {
+        const th = new URL(t.url).hostname.replace(/^www\\./, "").replace(/^app\\./, "");
+        return host.includes(th.split(".")[0]);
+      } catch {
+        return false;
+      }
+    });
+    if (match) toolSelect.value = match.slug;
+  } catch {}
+});
+
+document.getElementById("push-btn").addEventListener("click", () => {
+  statusEl.style.color = "#00796b";
+  statusEl.textContent = "Capturing & uploading Pro session...";
+  chrome.runtime.sendMessage(
+    {
+      type: "MAXTOOL_PUSH_TO_ADMIN",
+      slug: toolSelect.value,
+      slotIndex: Number(slotSelect.value),
+    },
+    (res) => {
+      if (!res?.ok) {
+        statusEl.style.color = "#c62828";
+        statusEl.textContent = res?.error || "Upload failed. Log into /admin first.";
+        return;
+      }
+      statusEl.style.color = "#00796b";
+      statusEl.textContent =
+        "Saved " + res.cookieCount + " cookies & " + res.localStorageCount + " storage keys to " + res.slug + "!";
+    }
+  );
+});
+
+document.getElementById("export-btn").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "MAXTOOL_EXPORT_COOKIES" }, async (res) => {
     if (!res?.ok) {
       statusEl.style.color = "#c62828";
-      statusEl.textContent = res?.error || "Could not export cookies";
+      statusEl.textContent = res?.error || "Could not export session";
       return;
     }
     try {
-      await navigator.clipboard.writeText(JSON.stringify(res.cookies));
+      await navigator.clipboard.writeText(JSON.stringify(res.session));
       statusEl.style.color = "#00796b";
-      statusEl.textContent = "Copied " + res.cookies.length + " cookies! Paste in Admin Vault.";
+      statusEl.textContent =
+        "Copied " + res.session.cookies.length + " cookies & " + Object.keys(res.session.localStorage || {}).length + " storage keys!";
     } catch {
-      statusEl.textContent = "Exported " + res.cookies.length + " cookies.";
+      statusEl.textContent = "Exported " + res.session.cookies.length + " cookies.";
     }
   });
 });
@@ -357,7 +642,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         "3. Enable Developer mode (top-right).\n" +
         "4. Click 'Load unpacked' and select the 'maxtool-extension' folder.\n" +
         "5. Return to http://127.0.0.1:3000/access/<tool> and refresh.\n\n" +
-        "ADMIN TIP: Log into any tool (ChatGPT, Semrush, Coursera, etc.), click the MaxTool extension icon in your toolbar, and click 'Copy Active Tab Cookies (JSON)' — then paste it into Admin Panel -> Tool Access Vault!\n",
+        "ADMIN 1-CLICK PRO SETUP:\n" +
+        "- Sign into http://127.0.0.1:3000/admin in one tab.\n" +
+        "- Open your paid Pro tool account (e.g. ChatGPT Plus, Semrush, Coursera) in another tab.\n" +
+        "- Click the MaxTool Extension icon -> 'Push Pro Session to Admin Vault'!\n" +
+        "- Approve customer orders in Admin Panel -> subscribers launch directly into the Pro session!\n",
     },
   ];
 
@@ -446,8 +735,9 @@ export async function handleApiRequest(req, res, urlObj) {
 
     if (pathname === "/api/extension/download" && method === "GET") {
       const store = readStore();
-      const ver = store.settings?.extensionVersion || "3.4.2";
-      const zipBuf = buildExtensionZipBuffer(ver);
+      const catalog = loadCatalog();
+      const ver = store.settings?.extensionVersion || "3.6.0";
+      const zipBuf = buildExtensionZipBuffer(ver, catalog.products);
       res.writeHead(200, {
         "Content-Type": "application/zip",
         "Content-Disposition": `attachment; filename="maxtool-extension-v${ver}.zip"`,
@@ -870,13 +1160,9 @@ export async function handleApiRequest(req, res, urlObj) {
         return sendJson(res, 400, { error: "This server is currently offline. Please select the next server." });
       }
 
-      let parsedCookies = [];
-      if (chosen.cookieData && String(chosen.cookieData).trim()) {
-        try {
-          const parsed = JSON.parse(String(chosen.cookieData).trim());
-          if (Array.isArray(parsed)) parsedCookies = parsed;
-        } catch {}
-      }
+      const { cookies: parsedCookies, localStorage: parsedLocalStorage } = parseSessionPayload(chosen.cookieData);
+      const lsCount = Object.keys(parsedLocalStorage).length;
+      const hasProSession = Boolean(parsedCookies.length > 0 || lsCount > 0 || (chosen.email && chosen.password));
 
       const targetUrl =
         (chosen.provideUrl && !chosen.provideUrl.includes("maxtoolapi.online")
@@ -893,16 +1179,23 @@ export async function handleApiRequest(req, res, urlObj) {
         slotId: chosen.id,
         slotLabel: chosen.label,
         providerTag: chosen.providerTag || "Direct",
-        action: parsedCookies.length
-          ? `Launched Session (${parsedCookies.length} cookies)`
-          : chosen.accessType === "provide_link"
-          ? "Opened Provide Link"
-          : "Viewed Credentials",
+        action: parsedCookies.length || lsCount
+          ? `Launched Pro Session (${parsedCookies.length} cookies, ${lsCount} storage)`
+          : chosen.email
+          ? "Viewed Account Credentials"
+          : "Opened Tool URL (No Pro Session Yet)",
       });
       if (store.accessLogs.length > 500) store.accessLogs.length = 500;
       writeStore(store);
 
-      return sendJson(res, 200, { ok: true, slot: chosen, targetUrl, parsedCookies });
+      return sendJson(res, 200, {
+        ok: true,
+        slot: chosen,
+        targetUrl,
+        parsedCookies,
+        parsedLocalStorage,
+        hasProSession,
+      });
     }
 
     // ================= ADMIN PANEL APIs =================
@@ -936,6 +1229,7 @@ export async function handleApiRequest(req, res, urlObj) {
           ),
           users: store.users.map(sanitizeUser),
           toolVault: store.toolVault,
+          vaultReadiness: buildVaultReadiness(store.toolVault),
           coupons: store.coupons,
           accessLogs: store.accessLogs.slice(0, 120),
         });
@@ -1111,6 +1405,65 @@ export async function handleApiRequest(req, res, urlObj) {
         store.subscriptions = store.subscriptions.filter((s) => s.id !== subId);
         writeStore(store);
         return sendJson(res, 200, { ok: true });
+      }
+
+      if (pathname.startsWith("/api/admin/vault/") && pathname.endsWith("/capture") && method === "POST") {
+        const slug = decodeURIComponent(
+          pathname.slice("/api/admin/vault/".length, pathname.length - "/capture".length)
+        ).replace(/\/+$/, "");
+        const body = await readBody(req);
+        const vault = store.toolVault[slug];
+        if (!vault) return sendJson(res, 404, { error: "Tool not found in vault." });
+
+        const slotIndex = Math.max(0, parseInt(body.slotIndex, 10) || 0);
+        const cookies = Array.isArray(body.cookies) ? body.cookies : [];
+        const localStorage =
+          body.localStorage && typeof body.localStorage === "object" && !Array.isArray(body.localStorage)
+            ? body.localStorage
+            : {};
+        if (cookies.length === 0 && Object.keys(localStorage).length === 0) {
+          return sendJson(res, 400, { error: "No cookies or storage keys were captured from that tab." });
+        }
+
+        const catalog = loadCatalog();
+        const prod = catalog.products.find((p) => p.slug === slug);
+        while (vault.slots.length <= slotIndex) {
+          vault.slots.push({
+            id: `slot_${slug}_${vault.slots.length + 1}`,
+            label: `${prod?.name || slug} — Server ${vault.slots.length + 1}`,
+            providerTag: "bMax",
+            accessType: "cookie_session",
+            provideUrl: TOOL_OFFICIAL_URLS[slug] || "https://chatgpt.com/",
+            email: "",
+            password: "",
+            cookieData: "",
+            note: "",
+            status: "active",
+          });
+        }
+
+        const targetSlot = vault.slots[slotIndex];
+        targetSlot.accessType = "cookie_session";
+        targetSlot.provideUrl = String(body.targetUrl || targetSlot.provideUrl || TOOL_OFFICIAL_URLS[slug] || "");
+        targetSlot.cookieData = JSON.stringify({
+          cookies,
+          localStorage,
+          capturedFrom: targetSlot.provideUrl,
+          capturedAt: new Date().toISOString(),
+        });
+        targetSlot.note = String(
+          body.note || `Pro session uploaded by ${adminUser.email} on ${new Date().toLocaleDateString()}`
+        );
+        targetSlot.status = "active";
+
+        writeStore(store);
+        return sendJson(res, 200, {
+          ok: true,
+          slug,
+          slotIndex,
+          cookieCount: cookies.length,
+          localStorageCount: Object.keys(localStorage).length,
+        });
       }
 
       if (pathname.startsWith("/api/admin/vault/") && method === "PUT") {

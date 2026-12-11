@@ -72,7 +72,7 @@ const DEFAULT_REVIEWS = [
 const DEFAULT_SETTINGS = {
   fulfillmentMode: "manual",
   extensionDownloadUrl: "/api/extension/download",
-  extensionVersion: "3.5.0",
+  extensionVersion: "3.6.0",
   whatsappNumber: "+880 1340-236113",
   accessNoticeBn: "💡 একটি অ্যাকাউন্ট কাজ না করলে, পরবর্তী অ্যাকাউন্টে লগইন করুন।",
 };
@@ -229,8 +229,8 @@ function ensureAdminAndDefaults(store) {
         mutated = true;
       }
     }
-    if (store.settings.extensionVersion === "3.4.2") {
-      store.settings.extensionVersion = "3.5.0";
+    if (store.settings.extensionVersion === "3.4.2" || store.settings.extensionVersion === "3.5.0") {
+      store.settings.extensionVersion = "3.6.0";
       mutated = true;
     }
   }

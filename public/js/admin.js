@@ -237,7 +237,17 @@ function renderOverviewTab(data) {
                         <div><strong>${escapeHtml(o.billing.firstName)} ${escapeHtml(o.billing.lastName)}</strong></div>
                         <div style="font-size:12px;color:var(--muted);">${escapeHtml(o.billing.email)} &bull; ${escapeHtml(o.billing.phone)}</div>
                       </td>
-                      <td>${o.items.map((i) => `${escapeHtml(i.name)} (${escapeHtml(i.duration)})`).join("<br/>")}</td>
+                      <td>
+                        ${o.items
+                          .map((i) => {
+                            const vr = data.vaultReadiness?.[i.slug];
+                            const readyTag = vr?.ready
+                              ? `<span class="status-pill" style="font-size:11px;padding:2px 7px;">✅ Pro Ready</span>`
+                              : `<span class="status-pill pending" style="font-size:11px;padding:2px 7px;">⚠️ Needs Pro Session</span>`;
+                            return `<div style="margin-bottom:4px;">${escapeHtml(i.name)} (${escapeHtml(i.duration)}) ${readyTag}</div>`;
+                          })
+                          .join("")}
+                      </td>
                       <td><strong>${formatPrice(o.total)}</strong></td>
                       <td>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -336,7 +346,17 @@ function renderOrdersTab(data) {
                       <div style="font-size:12px;color:var(--muted);">${escapeHtml(o.billing.email)}</div>
                       <div style="font-size:12px;color:var(--muted);">${escapeHtml(o.billing.phone)}</div>
                     </td>
-                    <td>${o.items.map((i) => `<div>${escapeHtml(i.name)} <small>(${escapeHtml(i.duration)} &times; ${i.quantity})</small></div>`).join("")}</td>
+                    <td>
+                      ${o.items
+                        .map((i) => {
+                          const vr = data.vaultReadiness?.[i.slug];
+                          const readyTag = vr?.ready
+                            ? `<span class="status-pill" style="font-size:11px;padding:2px 7px;">✅ Pro Ready</span>`
+                            : `<span class="status-pill pending" style="font-size:11px;padding:2px 7px;">⚠️ Needs Pro Session</span>`;
+                          return `<div style="margin-bottom:4px;">${escapeHtml(i.name)} <small>(${escapeHtml(i.duration)} &times; ${i.quantity})</small> ${readyTag}</div>`;
+                        })
+                        .join("")}
+                    </td>
                     <td>
                       <div>${escapeHtml(o.paymentChannel || "EPS")}</div>
                       <small style="color:var(--muted);">${escapeHtml(o.transactionId || "")}</small>
@@ -453,11 +473,10 @@ function renderVaultTab(data) {
 
         <!-- Slots List -->
         <div class="admin-panel-card">
-          <div style="background:#eefaf7;border:1px solid #bce4dc;border-radius:10px;padding:12px 14px;font-size:13px;color:#0f5132;margin-bottom:16px;">
-            <strong>How to Give Working Tool Access (3 Ways):</strong>
-            <strong>1) 1-Click Cookie Session:</strong> Log into your tool (e.g. ChatGPT), click the MaxTool Extension icon → <em>Copy Active Tab Cookies (JSON)</em> → click <strong>Edit</strong> below and paste JSON.
-            <strong>2) Account Login:</strong> Enter Email &amp; Password in <strong>Edit</strong>.
-            <strong>3) Provide Link URL:</strong> Point to any cloud URL.
+          <div style="background:#eefaf7;border:1px solid #bce4dc;border-radius:10px;padding:12px 14px;font-size:13px;color:#0f5132;margin-bottom:16px;line-height:1.55;">
+            <strong>How to Deliver Real Pro Accounts (Extension v${escapeHtml(data.settings?.extensionVersion || "3.6.0")}):</strong><br/>
+            <strong>1) 1-Click Pro Push:</strong> Open your paid Pro tool account (e.g. ChatGPT Plus, Semrush) in a tab → click the <strong>MaxTool Extension v${escapeHtml(data.settings?.extensionVersion || "3.6.0")}</strong> icon → click <strong>Push Pro Session to Admin Vault</strong> (captures Cookies + localStorage automatically).<br/>
+            <strong>2) Manual Paste / Credentials:</strong> Click <strong>Edit</strong> on any server below to paste Pro Session JSON or Email &amp; Password.
           </div>
           <h3 style="margin:0 0 14px;color:var(--ink);">Configured Provide Links &amp; Access Servers (${vault.slots.length})</h3>
           <div class="admin-table-wrap">
@@ -479,10 +498,15 @@ function renderVaultTab(data) {
                     : vault.slots
                         .map((sl, idx) => {
                           let cookieCount = 0;
+                          let lsCount = 0;
                           try {
                             if (sl.cookieData) {
-                              const arr = JSON.parse(sl.cookieData);
-                              if (Array.isArray(arr)) cookieCount = arr.length;
+                              const p = JSON.parse(sl.cookieData);
+                              if (Array.isArray(p)) cookieCount = p.length;
+                              else if (p && typeof p === "object") {
+                                cookieCount = Array.isArray(p.cookies) ? p.cookies.length : 0;
+                                lsCount = p.localStorage ? Object.keys(p.localStorage).length : 0;
+                              }
                             }
                           } catch {}
                           return `
@@ -496,7 +520,13 @@ function renderVaultTab(data) {
                               ? `<div style="color:var(--teal);">${escapeHtml(sl.provideUrl)}</div>`
                               : ""
                           }
-                          ${cookieCount > 0 ? `<div><span class="status-pill">🍪 ${cookieCount} ${cookieCount === 1 ? "cookie" : "cookies"} ready</span></div>` : ""}
+                          ${
+                            cookieCount > 0 || lsCount > 0
+                              ? `<div><span class="status-pill">🍪 ${cookieCount} cookies${lsCount ? ` + ${lsCount} storage` : ""} ready</span></div>`
+                              : !sl.email
+                              ? `<div><span class="status-pill pending">⚠️ No Pro Session Uploaded</span></div>`
+                              : ""
+                          }
                           ${sl.email ? `<div>Email: <code>${escapeHtml(sl.email)}</code></div>` : ""}
                           ${sl.note ? `<small style="color:var(--muted);">${escapeHtml(sl.note)}</small>` : ""}
                         </td>

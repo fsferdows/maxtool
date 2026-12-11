@@ -35,13 +35,31 @@ export function pingExtension() {
   }
 }
 
-function sendToExtensionLaunch({ targetUrl, cookies, toolName }) {
+function parseSessionClient(rawCookieData) {
+  if (!rawCookieData || !String(rawCookieData).trim()) return { cookies: [], lsCount: 0 };
+  try {
+    const parsed = JSON.parse(String(rawCookieData).trim());
+    if (Array.isArray(parsed)) return { cookies: parsed, lsCount: 0 };
+    if (parsed && typeof parsed === "object") {
+      return {
+        cookies: Array.isArray(parsed.cookies) ? parsed.cookies : [],
+        lsCount:
+          parsed.localStorage && typeof parsed.localStorage === "object"
+            ? Object.keys(parsed.localStorage).length
+            : 0,
+      };
+    }
+  } catch {}
+  return { cookies: [], lsCount: 0 };
+}
+
+function sendToExtensionLaunch({ targetUrl, cookies, localStorage, toolName }) {
   return new Promise((resolve) => {
     const requestId = `req_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const timer = setTimeout(() => {
       pendingLaunchCallbacks.delete(requestId);
       resolve({ ok: false, timeout: true });
-    }, 3500);
+    }, 10500);
 
     pendingLaunchCallbacks.set(requestId, (res) => {
       clearTimeout(timer);
@@ -54,6 +72,7 @@ function sendToExtensionLaunch({ targetUrl, cookies, toolName }) {
         requestId,
         targetUrl,
         cookies,
+        localStorage: localStorage || {},
         toolName,
       },
       "*"
@@ -108,42 +127,54 @@ export async function launchAccessSlot(slug, slotId) {
     const slot = data.slot;
     const targetUrl = data.targetUrl || slot.provideUrl;
     const parsedCookies = Array.isArray(data.parsedCookies) ? data.parsedCookies : [];
+    const parsedLocalStorage = data.parsedLocalStorage && typeof data.parsedLocalStorage === "object" ? data.parsedLocalStorage : {};
+    const lsCount = Object.keys(parsedLocalStorage).length;
+    const hasProSession = Boolean(data.hasProSession);
     const extVer = isExtensionInstalled();
 
     state.ui.accessCredentialReveal = {
-      mode: parsedCookies.length ? "cookies" : slot.email || slot.password ? "credentials" : "link",
+      mode: parsedCookies.length || lsCount ? "cookies" : slot.email || slot.password ? "credentials" : "link",
       slot: { ...slot, provideUrl: targetUrl },
       cookieCount: parsedCookies.length,
+      lsCount,
+      hasProSession,
       extUsed: false,
     };
 
-    if (parsedCookies.length > 0 && extVer) {
+    if ((parsedCookies.length > 0 || lsCount > 0) && extVer) {
       const extRes = await sendToExtensionLaunch({
         targetUrl,
         cookies: parsedCookies,
+        localStorage: parsedLocalStorage,
         toolName: slot.label,
       });
       if (extRes?.ok) {
         state.ui.accessCredentialReveal.extUsed = true;
-        state.ui.accessCredentialReveal.injected = extRes.injected;
-        showToast(`Injected ${extRes.injected} session cookies & opened ${slot.label}!`, "teal");
+        state.ui.accessCredentialReveal.cleared = extRes.cleared || 0;
+        state.ui.accessCredentialReveal.injected = extRes.injected || 0;
+        state.ui.accessCredentialReveal.injectedLs = extRes.localStorageCount || 0;
+        showToast(
+          `Cleared ${extRes.cleared || 0} old cookies, injected ${extRes.injected || 0} Pro cookies & opened ${slot.label}!`,
+          "teal"
+        );
         notify();
         return;
       }
     }
 
-    if (parsedCookies.length > 0 && !extVer) {
-      showToast("Install & enable MaxTool Extension to auto-login with cookies, or copy them below.");
+    if ((parsedCookies.length > 0 || lsCount > 0) && !extVer) {
+      showToast("Install & enable MaxTool Extension v3.6.0 to auto-login into the Pro account.");
       notify();
       return;
     }
 
-    if (targetUrl && (slot.accessType === "provide_link" || slot.accessType === "cookie_session")) {
-      showToast(`Opening ${slot.providerTag || ""} — ${targetUrl}`, "teal");
-      window.open(targetUrl, "_blank", "noopener,noreferrer");
-    } else {
-      showToast(`Loaded session details for ${slot.label}`, "teal");
+    if (!hasProSession) {
+      showToast("Admin has not uploaded a Pro Session or Credentials for this slot yet.");
+      notify();
+      return;
     }
+
+    showToast(`Loaded Pro login credentials for ${slot.label}`, "teal");
     notify();
   } catch {
     showToast("Network error launching tool access");
@@ -337,10 +368,9 @@ export function renderAccessPortalPage(slug) {
                     .map((sl) => {
                       const isOffline = sl.status === "offline";
                       const isSnoozed = sl.status === "snoozed";
-                      let hasCookies = false;
-                      try {
-                        hasCookies = Boolean(sl.cookieData && JSON.parse(sl.cookieData).length > 0);
-                      } catch {}
+                      const { cookies: slCookies, lsCount: slLsCount } = parseSessionClient(sl.cookieData);
+                      const hasSession = slCookies.length > 0 || slLsCount > 0;
+                      const hasCreds = Boolean(sl.email && sl.password);
                       return `
                         <button
                           type="button"
@@ -355,15 +385,13 @@ export function renderAccessPortalPage(slug) {
                             <span class="status-pill ${escapeHtml(sl.status)}">${escapeHtml(sl.status)}</span>
                           </span>
                           <span class="access-server-title">${escapeHtml(sl.label)}</span>
-                          <span style="font-size:12.5px;color:var(--muted);">
+                          <span style="font-size:12.5px;color:${hasSession || hasCreds ? "var(--teal)" : "#b26a00"};font-weight:600;">
                             ${
-                              hasCookies
-                                ? "🍪 1-Click Auto-Login Session"
-                                : sl.email
-                                ? "🔑 Account Login Credentials"
-                                : sl.accessType === "provide_link"
-                                ? "🔗 Launch Tool URL"
-                                : "Personal Activation"
+                              hasSession
+                                ? `🟢 Pro Session Ready (${slCookies.length} cookies)`
+                                : hasCreds
+                                ? "🔑 Pro Login Credentials Ready"
+                                : "⚠️ Pro Session Not Uploaded Yet"
                             }
                           </span>
                         </button>
@@ -387,11 +415,20 @@ export function renderAccessPortalPage(slug) {
                       ${
                         rev.extUsed
                           ? `<div style="padding:10px 12px;background:#e6f6ee;color:#157347;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
-                              ✅ Injected <strong>${rev.injected}</strong> session cookies via MaxTool Extension and opened <strong>${escapeHtml(sl.provideUrl)}</strong>!
+                              ✅ Cleared <strong>${rev.cleared || 0}</strong> stale cookies, injected <strong>${rev.injected}</strong> Pro cookies${rev.injectedLs ? ` + <strong>${rev.injectedLs}</strong> storage keys` : ""} via MaxTool Extension and opened <strong>${escapeHtml(sl.provideUrl)}</strong>!
                             </div>`
-                          : rev.cookieCount > 0
+                          : rev.cookieCount > 0 || rev.lsCount > 0
                           ? `<div style="padding:10px 12px;background:#fff8e1;color:#7c4d00;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
-                              🍪 This slot has <strong>${rev.cookieCount} session cookies</strong> ready for 1-click login. Load the <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" style="text-decoration:underline;font-weight:700;" download>MaxTool Extension (v${escapeHtml(settings.extensionVersion || "3.5.0")})</a> and refresh to auto-login!
+                              🍪 This slot has <strong>${rev.cookieCount} Pro session cookies</strong> ready for 1-click login. Load <a href="${escapeHtml(settings.extensionDownloadUrl || "/api/extension/download")}" style="text-decoration:underline;font-weight:700;" download>MaxTool Extension (v${escapeHtml(settings.extensionVersion || "3.6.0")})</a> and refresh to auto-login!
+                            </div>`
+                          : !rev.hasProSession
+                          ? `<div style="padding:12px 14px;background:#fff8e1;border:1px solid #ffe082;color:#7c4d00;border-radius:8px;font-size:13.5px;margin-bottom:10px;">
+                              <strong>⚠️ Pro Session Not Uploaded Yet:</strong> Opening the bare website without a paid Pro cookie/account will only show the Free/logged-out version.
+                              ${
+                                state.user?.role === "admin"
+                                  ? `<div style="margin-top:8px;"><a href="/admin" class="btn btn-teal" style="padding:6px 12px;font-size:12.5px;" data-link>Upload Pro Session in Admin Vault &rarr;</a></div>`
+                                  : `<div style="margin-top:6px;">Please contact Admin on WhatsApp to upload the Pro session for <strong>${escapeHtml(product.name)}</strong>.</div>`
+                              }
                             </div>`
                           : ""
                       }
