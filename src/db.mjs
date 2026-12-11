@@ -72,7 +72,7 @@ const DEFAULT_REVIEWS = [
 const DEFAULT_SETTINGS = {
   fulfillmentMode: "manual",
   extensionDownloadUrl: "/api/extension/download",
-  extensionVersion: "3.6.0",
+  extensionVersion: "3.6.1",
   whatsappNumber: "+880 1340-236113",
   accessNoticeBn: "💡 একটি অ্যাকাউন্ট কাজ না করলে, পরবর্তী অ্যাকাউন্টে লগইন করুন।",
 };
@@ -229,8 +229,12 @@ function ensureAdminAndDefaults(store) {
         mutated = true;
       }
     }
-    if (store.settings.extensionVersion === "3.4.2" || store.settings.extensionVersion === "3.5.0") {
-      store.settings.extensionVersion = "3.6.0";
+    if (
+      store.settings.extensionVersion === "3.4.2" ||
+      store.settings.extensionVersion === "3.5.0" ||
+      store.settings.extensionVersion === "3.6.0"
+    ) {
+      store.settings.extensionVersion = "3.6.1";
       mutated = true;
     }
   }
@@ -302,33 +306,80 @@ function ensureAdminAndDefaults(store) {
   return mutated;
 }
 
+let memoryStore = null;
+let memoryDirty = false;
+
 export function readStore() {
+  if (memoryDirty && memoryStore) {
+    return memoryStore;
+  }
   fs.mkdirSync(DATA_DIR, { recursive: true });
   let store;
   if (!fs.existsSync(STORE_PATH)) {
     store = {};
     ensureAdminAndDefaults(store);
-    writeStore(store);
+    try {
+      writeStore(store);
+    } catch {}
+    memoryStore = store;
     return store;
   }
   try {
     const raw = fs.readFileSync(STORE_PATH, "utf8");
     store = JSON.parse(raw);
     if (ensureAdminAndDefaults(store)) {
-      writeStore(store);
+      try {
+        writeStore(store);
+      } catch {}
     }
+    memoryStore = store;
+    memoryDirty = false;
     return store;
   } catch {
+    if (memoryStore) return memoryStore;
     store = {};
     ensureAdminAndDefaults(store);
-    writeStore(store);
+    try {
+      writeStore(store);
+    } catch {}
+    memoryStore = store;
     return store;
   }
 }
 
 export function writeStore(data) {
+  memoryStore = data;
   fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    for (const f of fs.readdirSync(DATA_DIR)) {
+      if (f.startsWith("store.json.") && f.endsWith(".tmp")) {
+        try {
+          fs.unlinkSync(path.join(DATA_DIR, f));
+        } catch {}
+      }
+    }
+  } catch {}
+
+  const serialized = JSON.stringify(data, null, 2);
   const tmpPath = `${STORE_PATH}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
-  fs.renameSync(tmpPath, STORE_PATH);
+  try {
+    fs.writeFileSync(tmpPath, serialized, "utf8");
+    fs.renameSync(tmpPath, STORE_PATH);
+    memoryDirty = false;
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    if (err && err.code === "ENOSPC") {
+      try {
+        fs.writeFileSync(STORE_PATH, serialized, "utf8");
+        memoryDirty = false;
+        return;
+      } catch (err2) {
+        memoryDirty = true;
+        throw err2;
+      }
+    }
+    throw err;
+  }
 }

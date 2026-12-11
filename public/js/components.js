@@ -84,14 +84,6 @@ export function renderHeader(currentPath) {
             </button>
 
             ${
-              state.user?.role === "admin"
-                ? `<a href="/admin" class="header-action-btn" data-link style="color:var(--teal);font-weight:700;">
-                    <span class="header-icon-wrap">🛡️</span>
-                    <span class="label-txt">Admin</span>
-                  </a>`
-                : ""
-            }
-            ${
               state.user
                 ? `<a href="/my-subscriptions" class="header-action-btn" data-link aria-label="My Account">
                     <span class="header-icon-wrap">${ICONS.user}</span>
@@ -149,7 +141,6 @@ export function renderHeader(currentPath) {
             <a href="/shop" class="main-nav-link ${currentPath.startsWith("/shop") || currentPath.startsWith("/product") ? "active" : ""}" data-link>Shop</a>
             <a href="/refund-policy" class="main-nav-link ${currentPath === "/refund-policy" ? "active" : ""}" data-link>Refund Policy</a>
             <a href="/customer-reviews" class="main-nav-link ${currentPath === "/customer-reviews" ? "active" : ""}" data-link>Customer Reviews</a>
-            <a href="/admin" class="main-nav-link ${currentPath.startsWith("/admin") ? "active" : ""}" data-link>Admin Panel</a>
           </nav>
 
           <button type="button" class="mobile-menu-toggle" data-action="toggle-mobile-nav" aria-label="Menu">
@@ -165,7 +156,6 @@ export function renderHeader(currentPath) {
               <a href="/shop" data-link>Shop</a>
               <a href="/refund-policy" data-link>Refund Policy</a>
               <a href="/customer-reviews" data-link>Customer Reviews</a>
-              <a href="/admin" data-link>Admin Panel</a>
               <a href="/wishlist" data-link>Favorites (${favCount})</a>
               <a href="/compare" data-link>Compare (${state.compare.length})</a>
               <a href="${state.user ? "/my-subscriptions" : "/login"}" data-link>${state.user ? "My Subscriptions" : "Sign In"}</a>
@@ -224,7 +214,6 @@ export function renderFooter() {
               <li><a href="/my-subscriptions/edit-account" data-link>Account Details</a></li>
               <li><a href="/my-subscriptions/orders" data-link>Orders</a></li>
               <li><a href="/customer-reviews" data-link>Customer Reviews</a></li>
-              <li><a href="/admin" data-link>Admin Panel</a></li>
             </ul>
           </div>
 

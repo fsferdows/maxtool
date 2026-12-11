@@ -318,8 +318,8 @@ document.addEventListener("click", async (e) => {
     state.ui.accessBypassExtension = true;
     notify();
   } else if (action === "download-extension") {
-    const href = actionEl.getAttribute("href") || "/api/extension/download/maxtool-extension-v3.6.0.zip";
-    const filename = actionEl.dataset.filename || actionEl.getAttribute("download") || "maxtool-extension-v3.6.0.zip";
+    const href = actionEl.getAttribute("href") || "/api/extension/download/maxtool-extension-v3.6.1.zip";
+    const filename = actionEl.dataset.filename || actionEl.getAttribute("download") || "maxtool-extension-v3.6.1.zip";
     if (href.startsWith("/")) {
       e.preventDefault();
       try {
@@ -764,7 +764,9 @@ document.addEventListener("submit", async (e) => {
     if (res.ok) form.reset();
   } else if (form.id === "admin-login-form") {
     e.preventDefault();
+    state.ui.adminAuthError = null;
     const errBox = document.getElementById("admin-auth-err");
+    if (errBox) errBox.textContent = "";
     const res = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -775,18 +777,23 @@ document.addEventListener("submit", async (e) => {
     });
     const data = await res.json();
     if (!res.ok) {
-      if (errBox) errBox.textContent = data.error || "Invalid credentials";
+      state.ui.adminAuthError = data.error || "Invalid credentials";
+      if (errBox) errBox.textContent = state.ui.adminAuthError;
       return;
     }
     if (data.user?.role !== "admin") {
-      if (errBox) errBox.textContent = "This account does not have Administrator privileges.";
+      await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+      state.user = null;
+      state.ui.adminAuthError = "Access denied. Authorized credentials required.";
+      notify();
       return;
     }
+    state.ui.adminAuthError = null;
     state.user = data.user;
     state.adminData = null;
     await refreshAuth();
     await fetchAdminOverview();
-    showToast("Signed in to Admin Panel", "teal");
+    showToast("Signed in to Console", "teal");
     notify();
   } else if (form.id === "admin-vault-meta-form") {
     e.preventDefault();

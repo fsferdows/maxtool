@@ -44,7 +44,7 @@ export function isVersionOutdated(installed, latest) {
 }
 
 export function getExtensionDownloadMeta(settings) {
-  const version = String(settings?.extensionVersion || "3.6.0").trim() || "3.6.0";
+  const version = String(settings?.extensionVersion || "3.6.1").trim() || "3.6.1";
   const filename = `maxtool-extension-v${version}.zip`;
   const rawUrl = String(settings?.extensionDownloadUrl || "").trim();
   const url = !rawUrl || rawUrl === "/api/extension/download" ? `/api/extension/download/${filename}` : rawUrl;
@@ -75,7 +75,7 @@ function parseSessionClient(rawCookieData) {
   return { cookies: [], lsCount: 0 };
 }
 
-function sendToExtensionLaunch({ targetUrl, cookies, localStorage, toolName }) {
+function sendToExtensionLaunch({ targetUrl, cookies, localStorage, sessionStorage, toolName }) {
   return new Promise((resolve) => {
     const requestId = `req_${Date.now()}_${Math.random().toString(16).slice(2)}`;
     const timer = setTimeout(() => {
@@ -95,6 +95,7 @@ function sendToExtensionLaunch({ targetUrl, cookies, localStorage, toolName }) {
         targetUrl,
         cookies,
         localStorage: localStorage || {},
+        sessionStorage: sessionStorage || {},
         toolName,
       },
       "*"
@@ -150,31 +151,36 @@ export async function launchAccessSlot(slug, slotId) {
     const targetUrl = data.targetUrl || slot.provideUrl;
     const parsedCookies = Array.isArray(data.parsedCookies) ? data.parsedCookies : [];
     const parsedLocalStorage = data.parsedLocalStorage && typeof data.parsedLocalStorage === "object" ? data.parsedLocalStorage : {};
+    const parsedSessionStorage =
+      data.parsedSessionStorage && typeof data.parsedSessionStorage === "object" ? data.parsedSessionStorage : {};
     const lsCount = Object.keys(parsedLocalStorage).length;
+    const ssCount = Object.keys(parsedSessionStorage).length;
     const hasProSession = Boolean(data.hasProSession);
     const extVer = isExtensionInstalled();
 
     state.ui.accessCredentialReveal = {
-      mode: parsedCookies.length || lsCount ? "cookies" : slot.email || slot.password ? "credentials" : "link",
+      mode: parsedCookies.length || lsCount || ssCount ? "cookies" : slot.email || slot.password ? "credentials" : "link",
       slot: { ...slot, provideUrl: targetUrl },
       cookieCount: parsedCookies.length,
       lsCount,
+      ssCount,
       hasProSession,
       extUsed: false,
     };
 
-    if ((parsedCookies.length > 0 || lsCount > 0) && extVer) {
+    if ((parsedCookies.length > 0 || lsCount > 0 || ssCount > 0) && extVer) {
       const extRes = await sendToExtensionLaunch({
         targetUrl,
         cookies: parsedCookies,
         localStorage: parsedLocalStorage,
+        sessionStorage: parsedSessionStorage,
         toolName: slot.label,
       });
       if (extRes?.ok) {
         state.ui.accessCredentialReveal.extUsed = true;
         state.ui.accessCredentialReveal.cleared = extRes.cleared || 0;
         state.ui.accessCredentialReveal.injected = extRes.injected || 0;
-        state.ui.accessCredentialReveal.injectedLs = extRes.localStorageCount || 0;
+        state.ui.accessCredentialReveal.injectedLs = (extRes.localStorageCount || 0) + (extRes.sessionStorageCount || 0);
         showToast(
           `Cleared ${extRes.cleared || 0} old cookies, injected ${extRes.injected || 0} Pro cookies & opened ${slot.label}!`,
           "teal"
@@ -182,16 +188,19 @@ export async function launchAccessSlot(slug, slotId) {
         notify();
         return;
       }
+      showToast(extRes?.error || "Extension failed to inject session. Reload Extension v3.6.1 and try again.");
+      notify();
+      return;
     }
 
-    if ((parsedCookies.length > 0 || lsCount > 0) && !extVer) {
-      showToast("Install & enable MaxTool Extension v3.6.0 to auto-login into the Pro account.");
+    if ((parsedCookies.length > 0 || lsCount > 0 || ssCount > 0) && !extVer) {
+      showToast("Install & enable MaxTool Extension v3.6.1 to auto-login into the Pro account.");
       notify();
       return;
     }
 
     if (!hasProSession) {
-      showToast("Admin has not uploaded a Pro Session or Credentials for this slot yet.");
+      showToast("Pro session is not active on this server yet. Please try another server or contact support.");
       notify();
       return;
     }
@@ -227,17 +236,17 @@ export function renderAccessPortalPage(slug) {
         <div class="access-portal-shell">
           <div class="access-topbar">
             <a href="/my-subscriptions" class="access-close-btn" data-link title="Back to Dashboard">✕</a>
-            <span class="status-pill pending">Pending Admin Approval</span>
+            <span class="status-pill pending">Pending Activation</span>
           </div>
           <div class="access-option-card" style="text-align:center;padding:46px 28px;">
             ${prod.image ? `<img src="${escapeHtml(prod.image)}" alt="${escapeHtml(prod.name)}" style="width:84px;height:84px;border-radius:14px;margin:0 auto 18px;object-fit:cover;" />` : ""}
-            <h1 style="margin:0 0 10px;color:var(--ink);font-size:24px;">Access Pending Admin Approval</h1>
+            <h1 style="margin:0 0 10px;color:var(--ink);font-size:24px;">Subscription Pending Activation</h1>
             <p style="max-width:560px;margin:0 auto 22px;color:var(--body);">
-              Your purchase for <strong>${escapeHtml(prod.name || slug)}</strong> (${escapeHtml(sub.duration || "")}) is confirmed! Our team is preparing your access link/credentials from the Admin Panel. Once approved, refresh this page to launch immediately.
+              Your purchase for <strong>${escapeHtml(prod.name || slug)}</strong> (${escapeHtml(sub.duration || "")}) is confirmed! Our team is activating your Pro subscription. Once activated, refresh this page to launch immediately.
             </p>
             <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap;">
               <button type="button" class="btn btn-teal" data-action="refresh-access" data-slug="${escapeHtml(slug)}">Refresh Status</button>
-              <a href="https://wa.me/8801340236113?text=${encodeURIComponent(`Hi MaxTool Admin, please approve my order ${sub.orderId || ""} for ${prod.name || slug}`)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Message Admin on WhatsApp</a>
+              <a href="https://wa.me/8801340236113?text=${encodeURIComponent(`Hi MaxTool Support, please activate my order ${sub.orderId || ""} for ${prod.name || slug}`)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline">Contact Support on WhatsApp</a>
               <a href="/my-subscriptions" class="btn btn-light" data-link>Back to My Subscriptions</a>
             </div>
           </div>
@@ -289,7 +298,7 @@ export function renderAccessPortalPage(slug) {
                 : `<span class="status-pill">✅ MaxTool Extension v${escapeHtml(extVer)} Connected</span>
                    <a href="${escapeHtml(dl.url)}" class="status-pill" style="background:#eefaf7;color:#0f5132;border:1px solid #bce4dc;" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download ZIP</a>`
             }
-            ${adminPreview ? `<span class="status-pill pending">Admin Preview Mode</span>` : `<span class="status-pill">Active Access</span>`}
+            ${adminPreview ? `<span class="status-pill pending">Preview Mode</span>` : `<span class="status-pill">Active Access</span>`}
             ${grantedViaBundle ? `<span class="status-pill">Included in ${escapeHtml(grantedViaBundle)}</span>` : ""}
           </div>
         </div>
@@ -346,7 +355,7 @@ export function renderAccessPortalPage(slug) {
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
                   <div>
                     <span class="status-pill" style="margin-bottom:6px;">Personal Assigned Access</span>
-                    <h2 style="margin:4px 0 0;font-size:20px;color:var(--ink);">Direct Access Assigned by Admin</h2>
+                    <h2 style="margin:4px 0 0;font-size:20px;color:var(--ink);">Direct Pro Access Assigned</h2>
                   </div>
                   ${
                     custom.provideUrl || custom.cookieData
@@ -375,7 +384,7 @@ export function renderAccessPortalPage(slug) {
                     : ""
                 }
                 ${custom.cookieData ? `<div style="margin-bottom:10px;"><div style="font-size:12px;color:var(--muted);margin-bottom:4px;">Session Cookie / Token Ready</div><pre style="margin:0;background:#fff;border:1px solid #d9ece8;padding:10px;border-radius:8px;font-size:12px;overflow-x:auto;max-height:110px;">${escapeHtml(custom.cookieData)}</pre></div>` : ""}
-                ${custom.note ? `<div style="font-size:13.5px;color:var(--body);"><strong>Admin Note:</strong> ${escapeHtml(custom.note)}</div>` : ""}
+                ${custom.note ? `<div style="font-size:13.5px;color:var(--body);"><strong>Usage Note:</strong> ${escapeHtml(custom.note)}</div>` : ""}
               </div>
             `
             : ""
@@ -454,8 +463,8 @@ export function renderAccessPortalPage(slug) {
                               <strong>⚠️ Pro Session Not Uploaded Yet:</strong> Opening the bare website without a paid Pro cookie/account will only show the Free/logged-out version.
                               ${
                                 state.user?.role === "admin"
-                                  ? `<div style="margin-top:8px;"><a href="/admin" class="btn btn-teal" style="padding:6px 12px;font-size:12.5px;" data-link>Upload Pro Session in Admin Vault &rarr;</a></div>`
-                                  : `<div style="margin-top:6px;">Please contact Admin on WhatsApp to upload the Pro session for <strong>${escapeHtml(product.name)}</strong>.</div>`
+                                  ? `<div style="margin-top:8px;"><a href="/admin" class="btn btn-teal" style="padding:6px 12px;font-size:12.5px;" data-link>Configure Pro Session in Vault &rarr;</a></div>`
+                                  : `<div style="margin-top:6px;">Please contact Support on WhatsApp to activate the Pro session for <strong>${escapeHtml(product.name)}</strong>.</div>`
                               }
                             </div>`
                           : ""

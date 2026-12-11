@@ -107,23 +107,15 @@ function renderAdminLoginScreen() {
           <a href="/" data-link><img src="/images/logo.svg" alt="MaxTool" style="height:26px;" /></a>
         </div>
         <div class="auth-card">
-          <h1>Admin Panel</h1>
-          <p class="auth-subtitle">Sign in with your MaxTool Administrator account to manage orders, approve access, and configure tool provide links.</p>
-
-          ${
-            state.user && state.user.role !== "admin"
-              ? `<div style="margin-bottom:16px;padding:12px 14px;background:#fff8e1;border:1px solid #ffe082;border-radius:10px;font-size:13px;color:#7c4d00;">
-                  Currently signed in as customer <strong>${escapeHtml(state.user.email)}</strong>. Submit below to switch directly to your Admin account.
-                </div>`
-              : ""
-          }
+          <h1>Restricted Portal</h1>
+          <p class="auth-subtitle">Sign in with authorized credentials to access the MaxTool management console.</p>
 
           <form id="admin-login-form">
             <div class="field-group">
-              <label class="field-label">Admin Email</label>
+              <label class="field-label">Email</label>
               <div class="auth-input-wrap">
                 <span class="auth-input-icon">${ICONS.user}</span>
-                <input type="email" name="email" class="auth-input" value="admin@maxtool.io" required />
+                <input type="email" name="email" class="auth-input" placeholder="Enter email" autocomplete="username" required />
               </div>
             </div>
 
@@ -131,19 +123,14 @@ function renderAdminLoginScreen() {
               <label class="field-label">Password</label>
               <div class="auth-input-wrap">
                 <span class="auth-input-icon">🔒</span>
-                <input type="password" id="admin-pass-input" name="password" class="auth-input" value="Admin@123" required />
+                <input type="password" id="admin-pass-input" name="password" class="auth-input" placeholder="Enter password" autocomplete="current-password" required />
                 <button type="button" class="auth-eye-btn" data-action="toggle-password" data-target="admin-pass-input">${ICONS.eye}</button>
               </div>
             </div>
 
-            <div id="admin-auth-err" style="color:#c62828;font-size:13.5px;margin-bottom:10px;"></div>
-            <button type="submit" class="auth-submit-btn">SIGN IN TO ADMIN PANEL</button>
+            <div id="admin-auth-err" style="color:#c62828;font-size:13.5px;margin-bottom:10px;">${escapeHtml(state.ui?.adminAuthError || "")}</div>
+            <button type="submit" class="auth-submit-btn">SIGN IN</button>
           </form>
-
-          <div style="margin-top:18px;padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;font-size:13px;color:var(--body);">
-            <strong>Default Admin Credentials:</strong><br/>
-            Email: <code>admin@maxtool.io</code> &bull; Password: <code>Admin@123</code>
-          </div>
         </div>
       </div>
 
@@ -156,11 +143,11 @@ function renderAdminLoginScreen() {
             <img src="/images/logo-white.svg" alt="MaxTool" />
           </div>
           <div class="auth-mission-box">
-            MaxTool Provisioning Engine — Approve customer orders, manage multi-server Provide Links (<code>bMax / dMax / xMax</code>), assign custom tool access, and monitor live access logs in real time.
+            MaxTool Provisioning Engine — Manage order activations, multi-server Provide Links (<code>bMax / dMax / xMax</code>), custom tool access, and live usage logs.
           </div>
           <div class="auth-circle-badge">
             <img src="/images/logo-circle.avif" alt="MaxTool" />
-            <span style="font-size:18px;font-weight:600;">MaxTool Admin</span>
+            <span style="font-size:18px;font-weight:600;">MaxTool Console</span>
           </div>
         </div>
       </div>
@@ -1061,7 +1048,7 @@ export function renderAdminPage(currentPath) {
       <aside class="admin-sidebar">
         <div class="admin-brand">
           <a href="/" data-link><img src="/images/logo-white.svg" alt="MaxTool" /></a>
-          <span class="admin-badge-pill">ADMIN</span>
+          <span class="admin-badge-pill">CONSOLE</span>
         </div>
 
         <nav class="admin-nav-list">
@@ -1107,7 +1094,7 @@ export function renderAdminPage(currentPath) {
                 ? "Customers & Access Audit Logs"
                 : tab === "settings"
                 ? "Platform Settings & Coupons"
-                : "Admin Dashboard Overview"
+                : "Operations Overview"
             }
           </h1>
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">

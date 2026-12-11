@@ -1111,7 +1111,6 @@ export function renderDashboardPage(subRoute = "subscriptions") {
           <a href="/my-subscriptions/edit-account" class="dashboard-nav-link ${subRoute === "edit-account" ? "active" : ""}" data-link>👤 Account Details</a>
           <a href="/wishlist" class="dashboard-nav-link" data-link>❤️ Favorites (${state.wishlist.length})</a>
           <a href="${escapeHtml(dl.url)}" class="dashboard-nav-link" download="${escapeHtml(dl.filename)}" data-action="download-extension" data-filename="${escapeHtml(dl.filename)}">⬇ Download Extension v${escapeHtml(dl.version)}</a>
-          ${state.user.role === "admin" ? `<a href="/admin" class="dashboard-nav-link" data-link>🛡️ Admin Panel</a>` : ""}
           <button type="button" class="dashboard-nav-link" data-action="logout" style="color:#c62828;">🚪 Sign Out</button>
         </nav>
 
